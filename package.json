@@ -1,7 +1,7 @@
 {
   "name": "j-pool",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.2",
   "type": "module",
   "description": "J Pool: a 3D pool and snooker game for a foldable phone, with 8-ball, 9-ball and snooker against the computer.",
   "scripts": {

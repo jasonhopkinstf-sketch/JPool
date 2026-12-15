@@ -8,6 +8,7 @@ import { potAim, positionSearch, describeShot } from './game/position.js';
 import { createStroke, createTipDisc, createAimWheel, applyErrors, MAX_PULL } from './stroke.js';
 import * as sound from './sound.js';
 import SimWorker from './sim.worker.js?worker&inline';
+import { version as VERSION } from '../package.json';
 
 const $ = (id) => document.getElementById(id);
 const loading = $('loading');
@@ -722,7 +723,7 @@ function animate(ms, f) {
       resolve();
     };
     const tick = (now) => {
-      const k = Math.min(1, (now - t0) / ms);
+      const k = Math.max(0, Math.min(1, (now - t0) / ms));
       try {
         f(k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
       } catch (err) {
@@ -832,9 +833,29 @@ function playback(r, ids) {
     const t0 = performance.now();
     const end = r.duration + 0.4;
     world.setAnimating(true);
+    let finished = false;
+    const stop = () => {
+      if (finished) return;
+      finished = true;
+      sound.setRoll(0);
+      world.removeTicker(tick);
+      world.setAnimating(false);
+      resolve();
+    };
     const tick = (now) => {
-      const t = (now - t0) / 1000;
-      const fi = Math.min(t / dt, frames.length - 1);
+      try {
+        return step(now);
+      } catch (err) {
+        console.error(err);
+        stop();
+        return true;
+      }
+    };
+    const step = (now) => {
+      // The frame clock can run a hair behind performance.now(), so never go below 0:
+      // a negative time read frame -1 and froze the game on the first frame of a shot.
+      const t = Math.max(0, (now - t0) / 1000);
+      const fi = Math.max(0, Math.min(t / dt, frames.length - 1));
       const i0 = Math.floor(fi);
       const i1 = Math.min(i0 + 1, frames.length - 1);
       const k = fi - i0;
@@ -875,12 +896,7 @@ function playback(r, ids) {
           buzz(5);
         }
       }
-      if (t >= end) {
-        sound.setRoll(0);
-        world.removeTicker(tick);
-        world.setAnimating(false);
-        resolve();
-      }
+      if (t >= end) stop();
       return true;
     };
     world.addTicker(tick);
@@ -1122,6 +1138,9 @@ function applySettings() {
 // ---------- errors: say so on screen rather than stop silently ----------
 window.addEventListener('error', (e) => toast(`Something went wrong: ${String(e.message || e.error).slice(0, 90)}`, true));
 window.addEventListener('unhandledrejection', (e) => toast(`Something went wrong: ${String(e.reason && e.reason.message ? e.reason.message : e.reason).slice(0, 90)}`, true));
+
+// ---------- version, shown small in the corner ----------
+$('ver').textContent = `v${VERSION}`;
 
 // ---------- start: a racked table behind the menu ----------
 applySettings();

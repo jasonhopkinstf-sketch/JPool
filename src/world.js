@@ -407,7 +407,7 @@ export function createWorld(stage) {
   let firstDraw = null;
   renderer.setAnimationLoop((now) => {
     if (tween) {
-      const k = Math.min(1, (now - tween.start) / tween.ms);
+      const k = Math.max(0, Math.min(1, (now - tween.start) / tween.ms));
       const e = ease(k);
       camera.position.lerpVectors(tween.fromPos, tween.to.position, e);
       controls.target.lerpVectors(tween.fromTarget, tween.to.target, e);
@@ -417,7 +417,17 @@ export function createWorld(stage) {
       }
       dirty = true;
     }
-    for (const f of tickers) if (f(now)) dirty = shadowsDirty = true;
+    // One failing animation must never stop the drawing loop (that froze the game).
+    for (const f of tickers) {
+      try {
+        if (f(now)) dirty = shadowsDirty = true;
+      } catch (err) {
+        tickers.delete(f);
+        setTimeout(() => {
+          throw err;
+        });
+      }
+    }
     if (controls.update()) dirty = true;
     if (!dirty && !animating) {
       fps.last = 0;
