@@ -73,3 +73,11 @@ These targets need a real player's eye: if a target is wrong, the loop will lear
 ## Next
 
 Feel testing on the phone, then online play. Later the web build is wrapped in a Capacitor shell for stronger Android haptics.
+
+## On the phone
+
+Every push to `main` builds J Pool as an Android app and puts it at one address that never changes:
+<https://github.com/jasonhopkinstf-sketch/JPool/releases/download/phone/jpool.apk>. Open it on the Fold and install;
+each new build installs over the last and keeps the settings. The build is `.github/workflows/phone.yml`: the web game
+inside a Capacitor shell (`capacitor.config.json`), signed with the J Pool debug key in `phone/`. To build it on a PC
+instead: `npm run build`, `npx cap add android` (Node 24 or newer), then `cd android` and `./gradlew assembleDebug`.
