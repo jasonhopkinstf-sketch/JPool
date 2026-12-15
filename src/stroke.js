@@ -29,7 +29,7 @@ export function createStroke(o) {
 
   const padW = () => pad.clientWidth || 90;
   // Thumb travel for a full backswing: a short, comfortable thumb stroke.
-  const travel = () => Math.min((pad.clientHeight || 300) * 0.4, 150);
+  const travel = () => Math.min((pad.clientHeight || 220) * 0.4, 75);
   const lineP = () => LINE_PX / travel();
   // The strike line sits a little above where the thumb lands, so practice strokes that
   // come back to the start do not fire the shot by accident.
