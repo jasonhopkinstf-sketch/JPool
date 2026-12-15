@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>J Pool table preview</title>
+  <meta name="claude:search" content="A 3D preview of an American 9 ft pool table with a full rack of glossy balls, a cue ball and a cue, under a hanging table lamp. You orbit, zoom and tilt the camera by touch or mouse, and switch between an overview, a top-down view and a view from behind the cue. It looks like a pool hall at night: green cloth, varnished wood rails, soft shadows." />
+  <meta name="theme-color" content="#0a0b0d" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="stage"></div>
+  <header class="hud top">
+    <div class="brand"><strong>J Pool</strong><span>Table preview · American 9 ft</span></div>
+    <button id="fs" class="icon" type="button" aria-label="Full screen" hidden>⤢</button>
+  </header>
+  <nav class="hud views" aria-label="Camera views">
+    <button type="button" data-view="overview" aria-pressed="true">Overview</button>
+    <button type="button" data-view="top" aria-pressed="false">Top</button>
+    <button type="button" data-view="cue" aria-pressed="false">Behind cue</button>
+  </nav>
+  <p class="hint" id="hint">Drag to orbit · pinch to zoom · two fingers to move</p>
+  <div id="loading">Setting the table…</div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

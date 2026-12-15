@@ -1,0 +1,19 @@
+{
+  "name": "j-pool",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "J Pool: a 3D pool game for a foldable phone. This is the table preview (milestone 2, graphics only).",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "build:single": "vite build && node scripts/inline.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.7"
+  }
+}
