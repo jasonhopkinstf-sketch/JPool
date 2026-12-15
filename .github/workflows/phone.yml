@@ -46,6 +46,9 @@ jobs:
         id: shell
         run: |
           npx cap add android
+          # the web game's vibration (navigator.vibrate) only works in the app with this permission
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.VIBRATE" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.VIBRATE' android/app/src/main/AndroidManifest.xml
           VERSION=$(node -p "require('./package.json').version")
           # versionCode is the run number so every build is newer than the last, which Android needs to install over it
           sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${VERSION}\"/" android/app/build.gradle

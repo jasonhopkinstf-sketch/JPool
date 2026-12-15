@@ -287,6 +287,14 @@ function preview() {
   const c = cueBall();
   const R = G.d.ballRadius;
   const gh = ghostFor(c.x, c.y, G.aim);
+  G.contact = gh.obj
+    ? (() => {
+        const ux = gh.ghost[0] - gh.obj.x;
+        const uy = gh.ghost[1] - gh.obj.y;
+        const n = Math.hypot(ux, uy) || 1;
+        return [gh.obj.x + (ux / n) * R * 1.02, gh.obj.y + (uy / n) * R * 1.02];
+      })()
+    : null;
   const marks = {};
   let line = '';
   if (gh.obj) {
@@ -434,6 +442,13 @@ const stroke = createStroke({
     if (!G.inGame) return;
     const c = cueBall();
     world.placeCue(c.x, c.y, G.aim, G.tip.side, G.tip.height, pull);
+  },
+  onHold(k, focus, lost) {
+    if (k == null || !G.inGame || G.phase !== 'aim' || !human() || !G.contact) {
+      world.setFocusAim(null);
+      return;
+    }
+    world.setFocusAim(G.contact, k, lost ? 'lost' : focus ? 'focus' : '');
   },
   onCancel(msg) {
     G.pull = 0;

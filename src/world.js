@@ -97,6 +97,58 @@ export function createWorld(stage) {
     }
     dirty = true;
   }
+  // While the cue is held back: the point on the object ball the cue ball will strike,
+  // and a circle that closes in on it over the focus pause. Sprites, so they face the
+  // camera and show over the ball from any view.
+  const ringTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    g.strokeStyle = '#fff';
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(64, 64, 58, 0, Math.PI * 2);
+    g.stroke();
+    return new THREE.CanvasTexture(c);
+  })();
+  const dotTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(32, 32, 26, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = '#111';
+    g.lineWidth = 5;
+    g.stroke();
+    return new THREE.CanvasTexture(c);
+  })();
+  const mk = (tex) => new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  const focusRingS = mk(ringTex);
+  const contactDot = mk(dotTex);
+  focusRingS.renderOrder = contactDot.renderOrder = 10;
+  focusRingS.visible = contactDot.visible = false;
+  scene.add(focusRingS, contactDot);
+  // pt: [x, y] on the object ball's equator, toward the cue ball; k: 0 (wide) to 1 (closed).
+  function setFocusAim(pt, k = 0, state = '') {
+    const on = !!pt && k != null;
+    focusRingS.visible = contactDot.visible = on;
+    if (on) {
+      const R = d.ballRadius;
+      contactDot.position.set(pt[0], R, -pt[1]);
+      focusRingS.position.copy(contactDot.position);
+      contactDot.scale.setScalar(R * 0.42);
+      // eased so the circle closes quickly at first and settles onto the point
+      const e = 1 - (1 - k) * (1 - k);
+      focusRingS.scale.setScalar(R * (7 - 6.2 * e));
+      const col = state === 'lost' ? 0xff6b5b : state === 'focus' ? 0x7fe08a : 0xe8c36a;
+      focusRingS.material.color.setHex(col);
+      contactDot.material.color.setHex(state === 'focus' ? 0x7fe08a : 0xff5a3c);
+      focusRingS.material.opacity = 0.55 + 0.45 * e;
+    }
+    dirty = true;
+  }
   const ribbons = [];
   const ribbonMat = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false });
   const mats = { cue: ribbonMat(0xffffff, 0.55), obj: ribbonMat(0xf5d76e, 0.7), cue2: ribbonMat(0xffffff, 0.3), obj2: ribbonMat(0xf5d76e, 0.35) };
@@ -477,6 +529,7 @@ export function createWorld(stage) {
     placeCue,
     setMarks,
     setTargetRing,
+    setFocusAim,
     setHandRing,
     setLights,
     pickCloth,
