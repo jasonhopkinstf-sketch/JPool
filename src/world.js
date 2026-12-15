@@ -63,12 +63,40 @@ export function createWorld(stage) {
   );
   ghostRing.rotation.x = -Math.PI / 2;
   marks.add(ghost, ghostRing);
+  // Where the cue ball is predicted to stop: a dashed-looking double ring on the cloth.
+  const landRing = new THREE.Group();
+  for (const [a, b, o] of [[0.95, 1.12, 0.85], [0.35, 0.5, 0.6]]) {
+    const m = new THREE.Mesh(
+      new THREE.RingGeometry(a, b, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: o, depthWrite: false }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    landRing.add(m);
+  }
+  landRing.visible = false;
+  marks.add(landRing);
   const handRing = new THREE.Mesh(
     new THREE.RingGeometry(1.25, 1.45, 48),
     new THREE.MeshBasicMaterial({ color: 0x7fe08a, transparent: true, opacity: 0.85, depthWrite: false }),
   );
   handRing.rotation.x = -Math.PI / 2;
   scene.add(handRing);
+  // The spot the player wants the cue ball to finish on, in position play.
+  const targetRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.6, 2.1, 48),
+    new THREE.MeshBasicMaterial({ color: 0x6fc3ff, transparent: true, opacity: 0.9, depthWrite: false }),
+  );
+  targetRing.rotation.x = -Math.PI / 2;
+  targetRing.visible = false;
+  scene.add(targetRing);
+  function setTargetRing(pos) {
+    targetRing.visible = !!pos;
+    if (pos) {
+      targetRing.scale.setScalar(d.ballRadius);
+      targetRing.position.set(pos[0], 0.0025, -pos[1]);
+    }
+    dirty = true;
+  }
   const ribbons = [];
   const ribbonMat = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false });
   const mats = { cue: ribbonMat(0xffffff, 0.55), obj: ribbonMat(0xf5d76e, 0.7), cue2: ribbonMat(0xffffff, 0.3), obj2: ribbonMat(0xf5d76e, 0.35) };
@@ -161,7 +189,7 @@ export function createWorld(stage) {
   }
   function setMarks(m) {
     clearRibbons();
-    ghost.visible = ghostRing.visible = false;
+    ghost.visible = ghostRing.visible = landRing.visible = false;
     if (!m) {
       dirty = true;
       return;
@@ -177,6 +205,12 @@ export function createWorld(stage) {
     if (m.objLine) ribbon(m.objLine, mats.obj, w);
     if (m.cueAfter) ribbon(m.cueAfter, mats.cue2, w * 0.8);
     if (m.objAfter) ribbon(m.objAfter, mats.obj2, w * 0.8);
+    if (m.land) {
+      landRing.visible = true;
+      landRing.scale.setScalar(R);
+      landRing.position.set(m.land[0], 0.002, -m.land[1]);
+      for (const c of landRing.children) c.material.color.setHex(m.landBad ? 0xff6b5b : 0xffffff);
+    }
     dirty = true;
   }
   function setHandRing(pos, ok) {
@@ -432,6 +466,7 @@ export function createWorld(stage) {
     showCue,
     placeCue,
     setMarks,
+    setTargetRing,
     setHandRing,
     setLights,
     pickCloth,

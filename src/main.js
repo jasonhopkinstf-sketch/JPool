@@ -4,6 +4,7 @@ import { createWorld } from './world.js';
 import { tableGeometry, simulate, strike, paramsFor, cloneBalls } from './physics/engine.js';
 import { GAMES, newFrame, judge, summarise, legalTargets, placeAllowed, ballOnText, pointsRemaining, spots, isRed, COLOUR_NAME } from './game/rules.js';
 import { planShot, LEVELS } from './game/ai.js';
+import { potAim, positionSearch, describeShot } from './game/position.js';
 import { createStroke, createTipDisc, createAimWheel, applyErrors, MAX_PULL } from './stroke.js';
 import * as sound from './sound.js';
 import SimWorker from './sim.worker.js?worker&inline';
@@ -39,6 +40,27 @@ function buzz(p) {
     return navigator.vibrate(p);
   } catch {
     return false;
+  }
+}
+
+// ---------- the first-time hint on the stroke pad ----------
+let hinted = false;
+try {
+  hinted = localStorage.getItem('jpool.strokeHint') === 'done';
+} catch {
+  /* no storage: show the hint each visit */
+}
+function showHint() {
+  if (!hinted) $('padHint').hidden = false;
+}
+function hideHint() {
+  $('padHint').hidden = true;
+  if (hinted) return;
+  hinted = true;
+  try {
+    localStorage.setItem('jpool.strokeHint', 'done');
+  } catch {
+    /* fine */
   }
 }
 
@@ -113,17 +135,28 @@ function simLocal(balls, geom, P, shot) {
 async function runSim(balls, shot) {
   if (workerOk) {
     try {
-      return await call('sim', { balls, geom: G.geom, P: G.P, shot });
+      return await call('sim', { balls, geom: G.geom, P: G.P, shot }, 6000);
     } catch {
       workerOk = false;
     }
   }
   return simLocal(balls, G.geom, G.P, shot);
 }
+async function runPosition(ctx) {
+  if (workerOk) {
+    try {
+      return await call('position', ctx, 20000);
+    } catch {
+      workerOk = false;
+    }
+  }
+  await wait(30); // let the screen show the "working" line first
+  return positionSearch(ctx);
+}
 async function runPlan(ctx) {
   if (workerOk) {
     try {
-      return await call('plan', ctx);
+      return await call('plan', ctx, 30000);
     } catch {
       workerOk = false;
     }
@@ -237,8 +270,11 @@ function ballName(id) {
 
 let previewTimer = null;
 function schedulePreview() {
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(preview, 70);
+  if (previewTimer) return;
+  previewTimer = setTimeout(() => {
+    previewTimer = null;
+    preview();
+  }, 120);
 }
 function preview() {
   if (G.phase !== 'aim' || !human()) {
@@ -283,46 +319,94 @@ function preview() {
   if (Math.abs(sd) > 0.15) spinWords.push(`${sd > 0 ? 'right' : 'left'} side`);
   if (spinWords.length) line += ` · ${spinWords.join(' with ')}`;
   try {
-    const bs = cloneBalls(G.fs.balls);
-    const cb = bs.find((b) => b.id === 0);
-    strike(cb, { angle: G.aim, speed: G.previewSpeed, side: sd, height: ht }, G.P, R);
-    let arrive = null;
-    const full = S.aimLines === 'full' && gh.obj;
-    const objId = gh.obj ? gh.obj.id : null;
-    const r = simulate(bs, G.geom, G.P, {
-      record: false,
-      trace: full ? [0, objId] : undefined,
-      traceStride: 0.008,
-      maxTime: full ? 3 : 2,
-      onContact(A) {
-        const v = Math.hypot(A.vx, A.vy);
-        if (v > 1e-4) {
-          // forward roll compared with natural roll: 1 rolling, 0 stun, below 0 backspin
-          const roll = ((A.wy * A.vx - A.wx * A.vy) * R) / (v * v);
-          arrive = roll > 0.8 ? 'rolling' : roll > 0.25 ? 'part rolling' : roll > -0.2 ? 'stunned' : isSnooker() ? 'with screw' : 'with draw';
-        }
-      },
-      stopAt(ev) {
-        if (!full) return ev.some((e) => e.type === 'ball');
-        const cueEvents = ev.filter((e) => e.i === 0 || e.j === 0).length;
-        return cueEvents >= 3 || ev.filter((e) => e.i === objId || e.j === objId).length >= 3;
-      },
-    });
-    if (arrive) line += ` · arrives ${arrive}`;
-    if (full && r.traces[0]) {
-      const tr = r.traces[0];
-      const first = r.events.find((e) => e.type === 'ball');
-      const tHit = first ? first.t : Infinity;
-      marks.cueLine = tr.filter((p) => p[0] <= tHit).map((p) => [p[1], p[2]]);
-      if (first) marks.cueLine.push(marks.ghost);
-      marks.cueAfter = tr.filter((p) => p[0] >= tHit).map((p) => [p[1], p[2]]);
-      if (r.traces[objId]) marks.objLine = r.traces[objId].filter((p) => p[0] >= tHit).map((p) => [p[1], p[2]]);
+    const pred = predict(gh.obj ? gh.obj.id : null, sd, ht);
+    if (pred.arrive) line += ` · arrives ${pred.arrive}`;
+    if (S.aimLines === 'object' || S.aimLines === 'full') {
+      if (pred.cueBefore.length > 1) marks.cueLine = pred.cueBefore;
+      if (pred.cueAfter.length > 1) marks.cueAfter = pred.cueAfter;
+      if (pred.objPath.length > 1) marks.objLine = pred.objPath;
+      if (pred.land) {
+        marks.land = pred.land;
+        marks.landBad = pred.inOff || pred.blocked;
+      }
+      if (pred.inOff) line += ' · white goes in-off';
+      else if (pred.blocked) line += ' · white runs into another ball';
+      if (pred.objPotted) line += ` · ${ballName(gh.obj.id)} goes in`;
     }
-  } catch {
-    /* the preview is a help, never a blocker */
+  } catch (err) {
+    console.warn(err); /* the preview is a help, never a blocker */
   }
   $('shotline').textContent = line;
   world.setMarks(marks);
+}
+
+// Where the cue ball (and the first ball it meets) will go, with the current spin and
+// power, played out with only those two balls on the table. Paths stop where they would
+// run into another ball, since after that any prediction is off.
+function predict(objId, side, height) {
+  const R = G.d.ballRadius;
+  const all = cloneBalls(G.fs.balls);
+  const two = all.filter((b) => b.id === 0 || (objId != null && b.id === objId));
+  const others = all.filter((b) => b.on && b.id !== 0 && b.id !== objId);
+  const cb = two.find((b) => b.id === 0);
+  const start = [cb.x, cb.y];
+  strike(cb, { angle: G.aim, speed: G.previewSpeed, side, height }, G.P, R);
+  let arrive = null;
+  const ids = objId != null ? [0, objId] : [0];
+  const r = simulate(two, G.geom, G.P, {
+    record: false,
+    trace: ids,
+    traceStride: 0.012,
+    maxTime: 14,
+    onContact(A) {
+      const v = Math.hypot(A.vx, A.vy);
+      if (v > 1e-4) {
+        // forward roll compared with natural roll: 1 rolling, 0 stun, below 0 backspin
+        const roll = ((A.wy * A.vx - A.wx * A.vy) * R) / (v * v);
+        arrive = roll > 0.8 ? 'rolling' : roll > 0.25 ? 'part rolling' : roll > -0.2 ? 'stunned' : isSnooker() ? 'with screw' : 'with draw';
+      }
+    },
+  });
+  const end = (id) => r.balls.find((b) => b.id === id);
+  // A path with its end point, cut where it first comes within two radii of another ball.
+  const path = (id) => {
+    const tr = (r.traces[id] || []).map((p) => [p[0], p[1], p[2]]);
+    const b = end(id);
+    if (b) tr.push([r.duration, b.x, b.y]);
+    for (let i = 0; i < tr.length; i++) {
+      for (const o of others) {
+        if (Math.hypot(tr[i][1] - o.x, tr[i][2] - o.y) < 2 * R) return { pts: tr.slice(0, i + 1), blocked: true, at: [tr[i][1], tr[i][2]] };
+      }
+    }
+    return { pts: tr, blocked: false };
+  };
+  const first = r.events.find((e) => e.type === 'ball');
+  const tHit = first ? first.t : Infinity;
+  const cue = path(0);
+  const cueBefore = [start, ...cue.pts.filter((p) => p[0] < tHit).map((p) => [p[1], p[2]])];
+  const cueAfter = cue.pts.filter((p) => p[0] >= tHit).map((p) => [p[1], p[2]]);
+  if (first && cueBefore.length) {
+    const g = cue.pts.find((p) => p[0] >= tHit);
+    if (g) cueBefore.push([g[1], g[2]]);
+  }
+  const cueEnd = end(0);
+  const inOff = r.events.some((e) => e.type === 'pocket' && e.i === 0);
+  let land = cue.blocked ? cue.at : cueEnd ? [cueEnd.x, cueEnd.y] : null;
+  if (inOff) {
+    const pe = r.events.find((e) => e.type === 'pocket' && e.i === 0);
+    const pk = G.geom.pockets[pe.pocket];
+    land = pk ? [pk.x, pk.y] : land;
+  }
+  let objPath = [];
+  let objPotted = false;
+  if (objId != null) {
+    const op = path(objId);
+    objPath = op.pts.filter((p) => p[0] >= tHit).map((p) => [p[1], p[2]]);
+    const ob = G.fs.balls.find((b) => b.id === objId);
+    if (objPath.length) objPath.unshift([ob.x, ob.y]);
+    objPotted = !op.blocked && r.events.some((e) => e.type === 'pocket' && e.i === objId);
+  }
+  return { arrive, cueBefore, cueAfter, objPath, land, inOff, blocked: cue.blocked, objPotted };
 }
 
 // ---------- the stroke ----------
@@ -341,7 +425,10 @@ const stroke = createStroke({
   },
   onPull(pull, range) {
     G.pull = pull;
-    if (range) G.previewSpeed = range * 0.7;
+    if (range && Math.abs(range * 0.7 - G.previewSpeed) > 0.06) {
+      G.previewSpeed = range * 0.7;
+      schedulePreview();
+    }
     if (!G.inGame) return;
     const c = cueBall();
     world.placeCue(c.x, c.y, G.aim, G.tip.side, G.tip.height, pull);
@@ -355,13 +442,14 @@ const stroke = createStroke({
   },
   onShot(st) {
     if (G.phase !== 'aim' || !human()) return;
+    hideHint();
     const { shot, miscue } = applyErrors(st, G.aim, G.tip, S);
     G.previewSpeed = clamp(st.speed, 0.6, 6);
     if (miscue) toast('Miscue', true);
     execShot(shot, { pull: st.pull, focus: st.focus });
   },
 });
-createTipDisc($('tip'), $('tipDot'), (side, height) => {
+const tipDisc = createTipDisc($('tip'), $('tipDot'), (side, height) => {
   G.tip = { side, height };
   if (!G.inGame || G.phase !== 'aim') return;
   const c = cueBall();
@@ -414,6 +502,11 @@ canvas.addEventListener('pointermove', (e) => {
   }
   world.setHandRing(ok ? [cueBall().x, cueBall().y] : p, ok);
 });
+canvas.addEventListener('pointercancel', (e) => {
+  if (placing !== e.pointerId) return;
+  placing = null;
+  world.controls.enabled = true;
+});
 canvas.addEventListener('pointerup', (e) => {
   if (placing === e.pointerId) {
     placing = null;
@@ -428,6 +521,10 @@ canvas.addEventListener('pointerup', (e) => {
   const quick = performance.now() - tapStart.t < 350;
   tapStart = null;
   if (moved > 8 || !quick || G.phase !== 'aim' || !human()) return;
+  if (G.pos) {
+    positionTap(e);
+    return;
+  }
   const id = world.pickBall(e.clientX, e.clientY);
   if (id === 0) return;
   if (id != null) {
@@ -441,6 +538,75 @@ canvas.addEventListener('pointerup', (e) => {
     setAim(Math.atan2(p[1] - c.y, p[0] - c.x));
   }
 });
+
+// ---------- position play ----------
+// Pick the ball to pot, tap where the white should finish, and the game works out the
+// spin and pace, sets the aim and the tip, and marks the power on the bar.
+function togglePosition() {
+  if (G.pos) {
+    G.pos = null;
+    clearPositionShot();
+    toast('Position play off.');
+  } else {
+    G.pos = { objId: null, target: null };
+    world.goTo('top');
+    toast('Position play: tap the ball to pot, then tap where you want the white to finish.');
+  }
+  setActions();
+}
+function clearPositionShot() {
+  world.setTargetRing(null);
+  $('gTarget').hidden = true;
+  if (G.pos) G.pos = { objId: null, target: null };
+}
+async function positionTap(e) {
+  const id = world.pickBall(e.clientX, e.clientY);
+  if (id != null && id !== 0) {
+    const pa = potAim(G.fs.balls, G.geom, id);
+    if (!pa) {
+      toast(`There's no pocket the ${ballName(id)} can go in from here.`, true);
+      return;
+    }
+    G.pos = { objId: id, target: null, angle: pa.angle };
+    world.setTargetRing(null);
+    $('gTarget').hidden = true;
+    setAim(pa.angle);
+    toast(`Potting the ${ballName(id)}. Now tap where the white should finish.`);
+    return;
+  }
+  if (!G.pos.objId) {
+    toast('Tap the ball you want to pot first.');
+    return;
+  }
+  const p = world.pickCloth(e.clientX, e.clientY, G.d.ballRadius);
+  if (!p) return;
+  G.pos.target = p;
+  world.setTargetRing(p);
+  const token = G.token;
+  const ask = { ...G.pos };
+  $('shotline').textContent = 'Working out the shot…';
+  let res;
+  try {
+    res = await runPosition({ balls: G.fs.balls, geom: G.geom, P: G.P, objId: ask.objId, angle: ask.angle, target: p });
+  } catch (err) {
+    console.error(err);
+    toast('Could not work that shot out.', true);
+    return;
+  }
+  if (token !== G.token || !G.pos || G.pos.target !== p || G.phase !== 'aim') return;
+  const s = res.shot;
+  G.tip = { side: s.side, height: s.height };
+  tipDisc.set(s.side, s.height);
+  G.previewSpeed = s.speed;
+  setAim(s.angle);
+  const g = $('gTarget');
+  g.style.bottom = `${clamp(s.speed / 0.7 / 9.5, 0, 1) * 100}%`;
+  g.hidden = false;
+  const cm = Math.round(res.miss * 100);
+  const how = describeShot(s, isSnooker());
+  const note = !res.potted ? ' The pot is doubtful with that.' : res.inOff ? ' Careful: the white may go in-off.' : '';
+  toast(`${how[0].toUpperCase()}${how.slice(1)}. Draw back until the power bar reaches the blue mark, then push smoothly. Finishes within about ${cm} cm.${note}`);
+}
 
 // ---------- turns ----------
 function nextTurn() {
@@ -482,6 +648,7 @@ function humanTurn() {
   else setAim(0);
   world.showCue(true);
   stroke.enable(true);
+  showHint();
   if (G.fs.ballInHand) {
     const c = cueBall();
     world.setHandRing([c.x, c.y], true);
@@ -506,9 +673,15 @@ async function computerTurn() {
   try {
     plan = await runPlan({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), level: p.level, seed: (Math.random() * 1e9) | 0 });
   } catch (err) {
-    toast('The computer could not plan a shot.', true);
     console.error(err);
-    return;
+    try {
+      plan = await planShot({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), level: p.level, seed: 1 });
+    } catch {
+      // last resort: a firm shot straight at the nearest ball it may hit
+      const t = nearestTarget() || G.fs.balls.find((b) => b.on && b.id !== 0);
+      const c = cueBall();
+      plan = { shot: { angle: Math.atan2(t.y - c.y, t.x - c.x), speed: 3, side: 0, height: 0 }, kind: 'safety' };
+    }
   }
   if (token !== G.token) return;
   const left = 700 - (performance.now() - started); // a short pause so it does not feel instant
@@ -540,18 +713,34 @@ async function computerTurn() {
 function animate(ms, f) {
   return new Promise((resolve) => {
     const t0 = performance.now();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      world.removeTicker(tick);
+      world.setAnimating(false);
+      resolve();
+    };
     const tick = (now) => {
       const k = Math.min(1, (now - t0) / ms);
-      f(k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
-      if (k >= 1) {
-        world.removeTicker(tick);
-        world.setAnimating(false);
-        resolve();
+      try {
+        f(k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+      } catch (err) {
+        console.warn(err);
       }
+      if (k >= 1) finish();
       return true;
     };
     world.setAnimating(true);
     world.addTicker(tick);
+    setTimeout(() => {
+      try {
+        f(1);
+      } catch {
+        /* drawn already */
+      }
+      finish();
+    }, ms + 400);
   });
 }
 
@@ -563,6 +752,22 @@ world.onUserMove(() => {
 
 async function execShot(shot, info) {
   const token = G.token;
+  const before = { ...G.fs, balls: cloneBalls(G.fs.balls) };
+  try {
+    await execShotInner(shot, info, token);
+  } catch (err) {
+    console.error(err);
+    if (token !== G.token) return;
+    toast(`That shot hit a problem and was not played (${String(err && err.message ? err.message : err).slice(0, 80)}). Try again.`, true);
+    G.fs = before;
+    world.setBalls(G.fs.balls);
+    G.phase = 'aim';
+    nextTurn();
+  }
+}
+
+async function execShotInner(shot, info, token) {
+  clearPositionShot();
   G.phase = 'shooting';
   stroke.enable(false);
   world.setMarks(null);
@@ -729,13 +934,15 @@ function setActions() {
   const box = $('actions');
   box.textContent = '';
   if (G.phase !== 'aim' || !human()) return;
-  const add = (label, fn) => {
+  const add = (label, fn, on = false) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
+    if (on) b.classList.add('on');
     b.addEventListener('click', fn);
     box.appendChild(b);
   };
+  add(G.pos ? 'Exit position play' : 'Position play', togglePosition, !!G.pos);
   if (G.last) add('Replay', replay);
   if (isPractice()) {
     if (G.last) {
@@ -819,7 +1026,7 @@ function toast(msg, bad = false) {
   el.classList.toggle('foul', !!bad);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200 + Math.max(0, msg.length - 60) * 45);
 }
 
 // ---------- camera buttons ----------
@@ -911,6 +1118,10 @@ function applySettings() {
   world.setFpsMeter(S.fps === 'on' ? $('fps') : null);
   if (G.inGame) schedulePreview();
 }
+
+// ---------- errors: say so on screen rather than stop silently ----------
+window.addEventListener('error', (e) => toast(`Something went wrong: ${String(e.message || e.error).slice(0, 90)}`, true));
+window.addEventListener('unhandledrejection', (e) => toast(`Something went wrong: ${String(e.reason && e.reason.message ? e.reason.message : e.reason).slice(0, 90)}`, true));
 
 // ---------- start: a racked table behind the menu ----------
 applySettings();

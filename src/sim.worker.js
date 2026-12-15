@@ -1,6 +1,7 @@
 // Runs shots and the computer's thinking away from the drawing, so the game stays smooth.
 import { simulate, strike, cloneBalls } from './physics/engine.js';
 import { planShot } from './game/ai.js';
+import { positionSearch } from './game/position.js';
 
 self.onmessage = async (e) => {
   const { id, type, payload } = e.data;
@@ -13,6 +14,8 @@ self.onmessage = async (e) => {
       strike(bs.find((b) => b.id === cueId), shot, P, geom.R);
       const r = simulate(bs, geom, P, { record: true });
       self.postMessage({ id, ok: true, result: r }, r.frames.map((f) => f.buffer));
+    } else if (type === 'position') {
+      self.postMessage({ id, ok: true, result: positionSearch(payload) });
     } else if (type === 'plan') {
       const result = await planShot(payload);
       self.postMessage({ id, ok: true, result });

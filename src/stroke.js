@@ -17,7 +17,7 @@ export const FORGIVENESS = {
 export const MAX_PULL = 0.3; // metres of backswing at the bottom of the pad
 const MIN_SPEED = 0.35; // m/s, the softest touch
 const MAX_SPEED = 9.5; // m/s, a hard break
-const LINE = 0.04; // the strike line, as a share of the backswing travel above the start
+const LINE_PX = 14; // the strike line sits this far above where the thumb lands
 
 // Range of cue speed for a backswing of b (0..1 of the pad).
 export const rangeFor = (b) => MIN_SPEED + (MAX_SPEED - MIN_SPEED) * Math.pow(clamp(b, 0, 1), 1.2);
@@ -28,13 +28,14 @@ export function createStroke(o) {
   let enabled = false;
 
   const padW = () => pad.clientWidth || 90;
-  // Thumb travel for a full backswing: most of the pad, but never more than a thumb reaches.
-  const travel = () => Math.min((pad.clientHeight || 300) * 0.8, 280);
+  // Thumb travel for a full backswing: a short, comfortable thumb stroke.
+  const travel = () => Math.min((pad.clientHeight || 300) * 0.4, 150);
+  const lineP = () => LINE_PX / travel();
   // The strike line sits a little above where the thumb lands, so practice strokes that
   // come back to the start do not fire the shot by accident.
   const anchor = (px) => {
     for (const el of [knob, focusRing]) el.style.top = px == null ? '' : `${px}px`;
-    line.style.top = px == null ? '' : `${px - LINE * travel()}px`;
+    line.style.top = px == null ? '' : `${px - LINE_PX}px`;
   };
   const line = pad.querySelector('.pad-line');
 
@@ -73,6 +74,7 @@ export function createStroke(o) {
       focus: false,
       lost: false,
       maxBack: 0,
+      lastMoveT: t,
     };
     pad.classList.add('active');
     // the strike line starts where the thumb lands
@@ -143,12 +145,23 @@ export function createStroke(o) {
     o.onPull?.(clamp(back, 0, 1.1) * MAX_PULL, rangeFor(lastBack));
 
     // Crossing the start line going forward, after a real backswing, is the strike.
-    if (p < -LINE && prev.p >= -LINE && lastBack > 0.03) deliver(t, p);
+    s.lastMoveT = t;
+    if (p < -lineP() && prev.p >= -lineP() && lastBack > 0.03) deliver(t, p);
   });
 
   // Focus is timed even while the thumb does not move, so it runs on a clock.
   setInterval(() => {
     if (!s) return;
+    // Easing the thumb back up and pausing lowers the power to where the thumb rests.
+    const last = s.samples[s.samples.length - 1];
+    if (s.dir < 0 && now() - s.lastMoveT >= 220 && last.p > 0.03 && last.p < lastBackDepth(s, last.p) - 0.04) {
+      s.turns.push({ t: last.t, p: last.p, x: last.x, kind: 'fwd' });
+      s.dir = 1;
+      s.ext = { t: last.t, p: last.p, x: last.x };
+      setGauge(rangeFor(last.p), 0);
+      o.onPull?.(clamp(last.p, 0, 1.1) * MAX_PULL, rangeFor(last.p));
+      buzz(4);
+    }
     const held = (now() - s.stillSince) / 1000;
     const win = settings().focusWindow;
     if (!s.focus && !s.lost && held >= win && s.maxBack > 0.03) {
@@ -172,8 +185,20 @@ export function createStroke(o) {
 
   const end = (e) => {
     if (!s || e.pointerId !== s.id) return;
+    // A thumb that lifts while pushing forward fast, most of the way to the line, is a
+    // flick through the ball: strike. A slow lift, or a lift while still, cancels.
+    const t = now();
+    const last = s.samples[s.samples.length - 1];
+    const back = lastBackDepth(s, last.p);
+    const recent = s.samples.filter((q) => q.t >= t - 60);
+    const v = recent.length > 1 ? (recent[0].p - last.p) / Math.max(0.016, (last.t - recent[0].t) / 1000) : 0;
+    if (e.type === 'pointerup' && s.dir < 0 && back > 0.08 && last.p < back * 0.5 && v > 2 && t - s.lastMoveT < 60) {
+      deliver(t, Math.min(last.p, -lineP() - 0.001));
+      return;
+    }
+    const pulled = back > 0.08;
     reset();
-    o.onCancel?.(null);
+    o.onCancel?.(pulled ? 'Push your thumb up past the line to strike. Lift off to cancel.' : null);
   };
   pad.addEventListener('pointerup', end);
   pad.addEventListener('pointercancel', end);
