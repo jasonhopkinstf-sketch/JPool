@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { feltTextures, woodTexture } from './textures.js';
+import { feltTextures, woodTexture, macroTexture } from './textures.js';
 
 // World axes: x along the table's length, z across it, y up. The cloth is at y = 0.
 // "Plan" points are [x, z] pairs seen from above.
@@ -69,24 +69,42 @@ export function buildTable(d, maxAniso = 8) {
 
   // ---------- materials ----------
   const felt = feltTextures(d.cloth, maxAniso);
-  felt.map.repeat.set(6, 3);
-  felt.bumpMap.repeat.set(6, 3);
+  // Bed UVs are in units of 0.6 m, so this repeats the fibre map about every 35 cm.
+  felt.map.repeat.set(1.7, 1.7);
+  felt.bumpMap.repeat.set(1.7, 1.7);
   const cloth = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: felt.map,
     bumpMap: felt.bumpMap,
-    bumpScale: 0.6,
-    roughness: 0.92,
-    sheen: 0.6,
-    sheenRoughness: 0.75,
-    sheenColor: new THREE.Color(d.cloth).lerp(new THREE.Color(0xffffff), 0.35),
+    bumpScale: 0.35,
+    roughness: 0.97,
+    sheen: 0.28,
+    sheenRoughness: 0.9,
+    sheenColor: new THREE.Color(d.cloth).lerp(new THREE.Color(0xd8e8c0), 0.22),
   });
+  // A large soft map over the whole bed so the fibre repeat never lines up into a pattern.
+  const macro = macroTexture(d.id === 'snooker12' ? 23 : 11);
+  const bedU = (2 * (L2 + cw + d.railWidth)) / 0.6;
+  const bedV = (2 * (W2 + cw + d.railWidth)) / 0.6;
+  cloth.onBeforeCompile = (shader) => {
+    shader.uniforms.macroMap = { value: macro };
+    shader.uniforms.macroScale = { value: new THREE.Vector2(1 / bedU, 1 / bedV) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec2 macroScale;\nvarying vec2 vMacroUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMacroUv = (uv - 0.5) * macroScale + 0.5;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D macroMap;\nvarying vec2 vMacroUv;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= texture2D(macroMap, vMacroUv).r * 1.275;');
+  };
+  cloth.customProgramCacheKey = () => 'cloth-macro';
   // Cushion cloth: same cloth with the texture at a finer scale for small faces.
   const clothCushion = cloth.clone();
+  clothCushion.onBeforeCompile = () => {};
+  clothCushion.customProgramCacheKey = () => 'cloth-plain';
   clothCushion.map = felt.map.clone();
   clothCushion.bumpMap = felt.bumpMap.clone();
-  clothCushion.map.repeat.set(30, 30);
-  clothCushion.bumpMap.repeat.set(30, 30);
+  clothCushion.map.repeat.set(9, 9);
+  clothCushion.bumpMap.repeat.set(9, 9);
 
   const woodMap = woodTexture(d.wood, 3, maxAniso);
   woodMap.repeat.set(0.9, 2.5);
@@ -118,8 +136,8 @@ export function buildTable(d, maxAniso = 8) {
 
   // ---------- pockets ----------
   const a = d.cornerMouth / Math.SQRT2; // corner cushion noses sit this far back from the corner
-  const co = 0.02; // corner pocket centre, outward from the playing corner
-  const so = 0.065; // side pocket centre, outward from the nose line
+  const co = d.cornerOffset ?? 0.02; // corner pocket centre, outward from the playing corner
+  const so = d.sideOffset ?? 0.065; // side pocket centre, outward from the nose line
   const rc = d.cornerCut;
   const rs = d.sideCut;
   const cx = L2 + co;
@@ -186,7 +204,7 @@ export function buildTable(d, maxAniso = 8) {
 
   // ---------- cushions ----------
   const cb = 0.005; // cushion bevel
-  const jawCorner = cw * 0.6; // how far the corner jaw leans in toward the pocket at the back
+  const jawCorner = cw * (d.jawLean ?? 0.6); // how far the corner jaw leans in toward the pocket at the back
   const sideBack = d.sideMouth / 2 + 0.006;
   const cushionPolys = [];
   for (const sx of [1, -1]) {
@@ -269,11 +287,33 @@ export function buildTable(d, maxAniso = 8) {
     if (!alongX) m.rotation.y = Math.PI / 2;
     group.add(m);
   };
-  for (const k of [-3, -2, -1, 1, 2, 3]) {
+  if (d.diamonds !== false) for (const k of [-3, -2, -1, 1, 2, 3]) {
     for (const sz of [1, -1]) addDiamond((k * d.playLength) / 8, sz * (W2 + railMid), true);
   }
-  for (const k of [-1, 0, 1]) {
+  if (d.diamonds !== false) for (const k of [-1, 0, 1]) {
     for (const sx of [1, -1]) addDiamond(sx * (L2 + railMid), (k * d.playWidth) / 4, false);
+  }
+
+  // ---------- snooker markings: baulk line, the D and the spots ----------
+  if (d.baulk) {
+    const chalk = new THREE.MeshBasicMaterial({ color: 0xf4f1e8, transparent: true, opacity: 0.5, depthWrite: false });
+    const xb = -L2 + d.baulk;
+    const w = 0.0016;
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(w, 2 * W2), chalk);
+    line.rotation.x = -Math.PI / 2;
+    line.position.set(xb, 0.0005, 0);
+    group.add(line);
+    const D = new THREE.Mesh(new THREE.RingGeometry(d.dRadius - w / 2, d.dRadius + w / 2, 96, 1, Math.PI / 2, Math.PI), chalk);
+    D.rotation.x = -Math.PI / 2;
+    D.position.set(xb, 0.0005, 0);
+    group.add(D);
+    const spotGeom = new THREE.CircleGeometry(0.0045, 20);
+    for (const [x, z] of [[xb, d.dRadius], [xb, 0], [xb, -d.dRadius], [0, 0], [L2 / 2, 0], [L2 - d.blackFromTop, 0]]) {
+      const s = new THREE.Mesh(spotGeom, chalk);
+      s.rotation.x = -Math.PI / 2;
+      s.position.set(x, 0.0005, z);
+      group.add(s);
+    }
   }
 
   // ---------- body and legs ----------

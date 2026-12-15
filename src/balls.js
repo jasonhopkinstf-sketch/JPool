@@ -1,68 +1,77 @@
 import * as THREE from 'three';
-import { ballTexture, contactShadowTexture, rng } from './textures.js';
+import { ballTexture, snookerTexture, contactShadowTexture, rng } from './textures.js';
 
-// Standard 8-ball rack: 1 at the apex, 8 in the middle, a solid and a stripe in the back corners.
-const RACK = [[1], [9, 2], [10, 8, 3], [11, 7, 14, 4], [5, 13, 15, 6, 12]];
-
-export function buildBalls(d, maxAniso = 8) {
+// Ball meshes for one game. Pool balls carry numbers; snooker balls are plain.
+// Physics uses x along the table, y across it; the world uses x, z with y up, so a
+// physics point (x, y) sits at world (x, R, -y).
+export function buildBallSet(d, ids, snooker, maxAniso = 8) {
   const group = new THREE.Group();
   const R = d.ballRadius;
   const geom = new THREE.SphereGeometry(R, 64, 48);
   const shadowTex = contactShadowTexture();
   const shadowGeom = new THREE.PlaneGeometry(R * 3.4, R * 3.4);
   shadowGeom.rotateX(-Math.PI / 2);
-  const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x000000,
-    map: shadowTex,
-    transparent: true,
-    opacity: 0.75,
-    depthWrite: false,
-  });
+  const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, map: shadowTex, transparent: true, opacity: 0.75, depthWrite: false });
   const random = rng(42);
-
-  const makeBall = (n, x, z) => {
+  const texCache = new Map();
+  const tex = (id) => {
+    const key = snooker ? (id >= 1 && id <= 15 ? 'red' : id) : id;
+    if (!texCache.has(key)) texCache.set(key, snooker ? snookerTexture(id, maxAniso) : ballTexture(id, maxAniso));
+    return texCache.get(key);
+  };
+  const balls = new Map();
+  for (const id of ids) {
     const mat = new THREE.MeshPhysicalMaterial({
-      map: ballTexture(n, maxAniso),
+      map: tex(id),
       roughness: 0.06,
       clearcoat: 1,
       clearcoatRoughness: 0.03,
       ior: 1.5,
       specularIntensity: 1,
+      transparent: false,
     });
-    const ball = new THREE.Mesh(geom, mat);
-    ball.position.set(x, R, z);
+    const mesh = new THREE.Mesh(geom, mat);
     // Numbers sit on the sphere's equator; tip them roughly upward, each at its own angle.
-    ball.rotation.set(-Math.PI / 2 + (random() - 0.5) * 1.1, random() * Math.PI * 2, (random() - 0.5) * 0.6, 'YXZ');
-    ball.castShadow = true;
-    ball.receiveShadow = true;
-    ball.name = n === 0 ? 'cue-ball' : `ball-${n}`;
-    group.add(ball);
+    mesh.rotation.set(-Math.PI / 2 + (random() - 0.5) * 1.1, random() * Math.PI * 2, (random() - 0.5) * 0.6, 'YXZ');
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.q0 = mesh.quaternion.clone();
+    mesh.userData.id = id;
+    group.add(mesh);
     const shadow = new THREE.Mesh(shadowGeom, shadowMat);
-    shadow.position.set(x, 0.0008, z);
     shadow.renderOrder = 1;
     group.add(shadow);
-    return ball;
+    balls.set(id, { mesh, shadow });
+  }
+
+  // Physics orientation q (in physics axes) turned into world axes: Qc q Qc^-1, then the
+  // ball's own starting turn so the numbers do not all face the same way.
+  const Qc = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  const QcInv = Qc.clone().invert();
+  const qp = new THREE.Quaternion();
+  const set = (id, x, y, q, on, drop = 0) => {
+    const b = balls.get(id);
+    if (!b) return;
+    b.mesh.visible = on || drop > 0;
+    b.shadow.visible = on;
+    b.mesh.position.set(x, R - drop, -y);
+    b.shadow.position.set(x, 0.0008, -y);
+    if (q) {
+      qp.set(q[0], q[1], q[2], q[3]);
+      b.mesh.quaternion.copy(Qc).multiply(qp).multiply(QcInv).multiply(b.mesh.userData.q0);
+    }
   };
-
-  const footX = d.playLength / 4;
-  const headX = -d.playLength / 4;
-  const gap = 1.0006; // racked balls almost touching
-  const rowStep = 2 * R * Math.cos(Math.PI / 6) * gap;
-  RACK.forEach((row, i) => {
-    row.forEach((n, j) => {
-      const x = footX + i * rowStep;
-      const z = (j - i / 2) * 2 * R * gap;
-      makeBall(n, x, z);
-    });
-  });
-
-  const cueBall = makeBall(0, headX - 0.04, 0.09);
-  const apex = new THREE.Vector3(footX, R, 0);
-  return { group, cueBall, apex };
+  const dispose = () => {
+    geom.dispose();
+    shadowGeom.dispose();
+    for (const t of texCache.values()) t.dispose();
+    for (const b of balls.values()) b.mesh.material.dispose();
+  };
+  return { group, balls, set, dispose };
 }
 
-// A two-piece cue built tip to butt along +x, then laid behind the cue ball aiming at the rack.
-export function buildCue(cueBallPos, aimAt, R) {
+// A two-piece cue built tip to butt along +x. place() lays it behind the cue ball.
+export function buildCue(R) {
   const parts = [
     // length, tip-end radius, butt-end radius, material
     [0.012, 0.0061, 0.0062, new THREE.MeshStandardMaterial({ color: 0x3b6fb6, roughness: 0.95 })],
@@ -85,14 +94,20 @@ export function buildCue(cueBallPos, aimAt, R) {
     cue.add(m);
     x += len;
   }
-
-  // Shot line along the cloth, from the cue ball to the target.
-  const dir = new THREE.Vector3(aimAt.x - cueBallPos.x, 0, aimAt.z - cueBallPos.z).normalize();
-  // Shown just raised enough to clear the rail. The game treats the cue as level.
-  const lift = THREE.MathUtils.degToRad(3.5);
-  const back = new THREE.Vector3(-dir.x * Math.cos(lift), Math.sin(lift), -dir.z * Math.cos(lift));
-  cue.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), back);
-  const tipGap = 0.018;
-  cue.position.copy(cueBallPos).addScaledVector(dir, -(R + tipGap));
-  return { cue, dir };
+  const lift = THREE.MathUtils.degToRad(3.5); // shown just raised enough to clear the rail
+  const back = new THREE.Vector3();
+  const X = new THREE.Vector3(1, 0, 0);
+  // dir: world unit vector of the shot on the cloth. tip: world point of the tip offset on
+  // the ball (side and height in ball radii). gap: distance of the tip behind the ball.
+  const place = (cueBall, dir, side, height, gap, Rb = R) => {
+    back.set(-dir.x * Math.cos(lift), Math.sin(lift), -dir.z * Math.cos(lift));
+    cue.quaternion.setFromUnitVectors(X, back);
+    const right = new THREE.Vector3(-dir.z, 0, dir.x);
+    cue.position
+      .copy(cueBall)
+      .addScaledVector(dir, -Math.sqrt(Math.max(0, 1 - side * side - height * height)) * Rb - gap)
+      .addScaledVector(right, side * Rb)
+      .add(new THREE.Vector3(0, height * Rb, 0)); // the tip sits on that point
+  };
+  return { cue, place };
 }

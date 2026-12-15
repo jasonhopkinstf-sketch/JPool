@@ -35,6 +35,36 @@ export const BALL_COLOURS = [
 
 // Equirectangular ball skin: 2:1, wraps a SphereGeometry. Near the equator one pixel
 // covers the same angle both ways, so circles drawn there stay round on the ball.
+export const SNOOKER_COLOURS = {
+  0: 0xf3efe2, 16: 0xf2c21a, 17: 0x0f6b3a, 18: 0x6a3a1c, 19: 0x1846b8, 20: 0xf2899f, 21: 0x0c0c0c,
+};
+export const SNOOKER_RED = 0xb3121c;
+
+// Snooker balls are plain. The cue ball keeps two small dots so its spin shows in replays.
+export function snookerTexture(id, maxAniso = 8) {
+  const W = 256;
+  const H = 128;
+  const c = makeCanvas(W, H);
+  const g = c.getContext('2d');
+  const col = id >= 1 && id <= 15 ? SNOOKER_RED : SNOOKER_COLOURS[id];
+  g.fillStyle = hex(col);
+  g.fillRect(0, 0, W, H);
+  if (id === 0) cueDots(g, W, H);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  return t;
+}
+
+function cueDots(g, W, H) {
+  g.fillStyle = '#b3121c';
+  for (const u of [W * 0.25, W * 0.75]) {
+    g.beginPath();
+    g.arc(u, H / 2, H * 0.035, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
 export function ballTexture(n, maxAniso = 8) {
   const W = 1024;
   const H = 512;
@@ -52,6 +82,7 @@ export function ballTexture(n, maxAniso = 8) {
     g.fillRect(0, H / 2 - band, W, band * 2);
   }
 
+  if (n === 0) cueDots(g, W, H);
   if (n > 0) {
     const r = 0.42 * (H / Math.PI); // number circle, about 0.42 rad across its radius
     for (const u of [W * 0.25, W * 0.75]) {
@@ -77,39 +108,83 @@ export function ballTexture(n, maxAniso = 8) {
   return t;
 }
 
-// Cloth: fine fibre noise used as a colour variation and a bump map.
+// Smooth value noise on a wrapping grid, for cloth variation at several scales.
+function valueNoise(S, cell, r) {
+  const n = Math.max(1, Math.round(S / cell));
+  const grid = new Float32Array(n * n);
+  for (let i = 0; i < grid.length; i++) grid[i] = r();
+  const out = new Float32Array(S * S);
+  const sm = (t) => t * t * (3 - 2 * t);
+  for (let y = 0; y < S; y++) {
+    const gy = (y / S) * n;
+    const y0 = Math.floor(gy) % n;
+    const y1 = (y0 + 1) % n;
+    const fy = sm(gy - Math.floor(gy));
+    for (let x = 0; x < S; x++) {
+      const gx = (x / S) * n;
+      const x0 = Math.floor(gx) % n;
+      const x1 = (x0 + 1) % n;
+      const fx = sm(gx - Math.floor(gx));
+      const a = grid[y0 * n + x0] + (grid[y0 * n + x1] - grid[y0 * n + x0]) * fx;
+      const b = grid[y1 * n + x0] + (grid[y1 * n + x1] - grid[y1 * n + x0]) * fx;
+      out[y * S + x] = a + (b - a) * fy;
+    }
+  }
+  return out;
+}
+
+// Cloth. Real baize is a woven worsted with a short nap: up close it is a mass of fine
+// fibres lying roughly one way, with soft patches where the nap lies differently. So the
+// colour map mixes fibres with noise at three sizes, and the bump map carries the fibres.
+// A separate large, smooth map (macroTexture) breaks up the repeat across the whole bed.
 export function feltTextures(baseHex, maxAniso = 8) {
-  const S = 512;
+  const S = 1024;
   const r = rng(7);
+  const base = new THREE.Color(baseHex);
+  const br = base.r * 255;
+  const bg = base.g * 255;
+  const bb = base.b * 255;
+  const n1 = valueNoise(S, 96, r);
+  const n2 = valueNoise(S, 24, r);
+  const n3 = valueNoise(S, 6, r);
+
+  // Fibres: many short strokes, mostly along x (the nap runs from baulk to the top).
+  const fib = makeCanvas(S, S);
+  const gf = fib.getContext('2d');
+  gf.fillStyle = '#808080';
+  gf.fillRect(0, 0, S, S);
+  for (let i = 0; i < 26000; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const len = 3 + r() * 11;
+    const ang = (r() - 0.5) * 0.7;
+    const light = r() < 0.5;
+    gf.strokeStyle = light ? `rgba(255,255,255,${0.05 + r() * 0.12})` : `rgba(0,0,0,${0.05 + r() * 0.14})`;
+    gf.lineWidth = 0.6 + r() * 0.8;
+    gf.beginPath();
+    gf.moveTo(x, y);
+    gf.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    gf.stroke();
+  }
+  const fd = gf.getImageData(0, 0, S, S).data;
+
   const colour = makeCanvas(S, S);
   const bump = makeCanvas(S, S);
   const gc = colour.getContext('2d');
   const gb = bump.getContext('2d');
   const ci = gc.createImageData(S, S);
   const bi = gb.createImageData(S, S);
-  const base = new THREE.Color(baseHex);
-  const br = base.r * 255;
-  const bg = base.g * 255;
-  const bb = base.b * 255;
-  // value noise with a little horizontal streaking, like brushed nap
-  const cells = new Float32Array(S * S);
-  for (let i = 0; i < S * S; i++) cells[i] = r();
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const i = y * S + x;
-      const a = cells[i];
-      const b = cells[y * S + ((x + 1) % S)];
-      const c = cells[y * S + ((x + 2) % S)];
-      const n = (a + b + c) / 3; // 0..1, streaked along x
-      const k = 0.93 + n * 0.14;
-      ci.data[i * 4] = Math.min(255, br * k);
-      ci.data[i * 4 + 1] = Math.min(255, bg * k);
-      ci.data[i * 4 + 2] = Math.min(255, bb * k);
-      ci.data[i * 4 + 3] = 255;
-      const v = 96 + a * 160;
-      bi.data[i * 4] = bi.data[i * 4 + 1] = bi.data[i * 4 + 2] = v;
-      bi.data[i * 4 + 3] = 255;
-    }
+  for (let i = 0; i < S * S; i++) {
+    const f = (fd[i * 4] - 128) / 128; // -1..1 fibre
+    const k = 1 + (n1[i] - 0.5) * 0.06 + (n2[i] - 0.5) * 0.05 + (n3[i] - 0.5) * 0.04 + f * 0.05;
+    // the nap catches a touch of yellow where it stands up
+    ci.data[i * 4] = Math.min(255, br * k + f * 2);
+    ci.data[i * 4 + 1] = Math.min(255, bg * k);
+    ci.data[i * 4 + 2] = Math.min(255, bb * k * 0.985);
+    ci.data[i * 4 + 3] = 255;
+    const v = 128 + f * 70 + (n3[i] - 0.5) * 50;
+    bi.data[i * 4] = bi.data[i * 4 + 1] = bi.data[i * 4 + 2] = Math.max(0, Math.min(255, v));
+    bi.data[i * 4 + 3] = 255;
   }
   gc.putImageData(ci, 0, 0);
   gb.putImageData(bi, 0, 0);
@@ -121,6 +196,33 @@ export function feltTextures(baseHex, maxAniso = 8) {
     t.anisotropy = maxAniso;
   }
   return { map, bumpMap };
+}
+
+// Large soft patches over the whole bed (no repeat), plus the faint lighter track that a
+// real cloth gets down the middle from the break and the cue ball's usual paths.
+export function macroTexture(seed = 11) {
+  const W = 256;
+  const H = 128;
+  const r = rng(seed);
+  const a = valueNoise(W, 40, r);
+  const b = valueNoise(W, 14, r);
+  const c = makeCanvas(W, H);
+  const g = c.getContext('2d');
+  const img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const track = Math.exp(-(((y - H / 2) / (H * 0.09)) ** 2)) * 0.035;
+      const v = 1 + (a[y * W + x] - 0.5) * 0.08 + (b[y * W + x] - 0.5) * 0.035 + track;
+      const p = Math.max(0, Math.min(255, v * 200));
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = p;
+      img.data[i * 4 + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
 }
 
 // Varnished wood: long wavy grain lines along the canvas width.

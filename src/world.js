@@ -1,0 +1,461 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildTable } from './table.js';
+import { buildBallSet, buildCue } from './balls.js';
+import { buildEnvironmentMaps, buildRoom } from './environment.js';
+
+// Everything on screen: renderer, room, table, balls, cue, aim marks and the camera.
+// Physics points (x, y) are drawn at world (x, height, -y).
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+
+export function createWorld(stage) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false; // drawn again only when something moved
+  stage.appendChild(renderer.domElement);
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0a0b0d);
+  const env = buildEnvironmentMaps(renderer);
+  scene.environment = env.on;
+  scene.environmentIntensity = 0.6;
+
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.02, 60);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.09;
+  controls.rotateSpeed = 0.55;
+  controls.zoomSpeed = 0.9;
+  controls.panSpeed = 0.8;
+  controls.screenSpacePanning = true;
+  controls.minDistance = 0.12;
+  controls.maxDistance = 7;
+  controls.maxPolarAngle = 1.5;
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+  let d = null;
+  let table = null;
+  let room = null;
+  let ballSet = null;
+  let ext = { x: 1.5, z: 0.8 };
+  const cue = buildCue(0.028575);
+  scene.add(cue.cue);
+
+  // ---------- aim marks ----------
+  const marks = new THREE.Group();
+  scene.add(marks);
+  const ghost = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 32, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, depthWrite: false }),
+  );
+  const ghostRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.93, 1, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false }),
+  );
+  ghostRing.rotation.x = -Math.PI / 2;
+  marks.add(ghost, ghostRing);
+  const handRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.25, 1.45, 48),
+    new THREE.MeshBasicMaterial({ color: 0x7fe08a, transparent: true, opacity: 0.85, depthWrite: false }),
+  );
+  handRing.rotation.x = -Math.PI / 2;
+  scene.add(handRing);
+  const ribbons = [];
+  const ribbonMat = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false });
+  const mats = { cue: ribbonMat(0xffffff, 0.55), obj: ribbonMat(0xf5d76e, 0.7), cue2: ribbonMat(0xffffff, 0.3), obj2: ribbonMat(0xf5d76e, 0.35) };
+  function ribbon(points, mat, w) {
+    // a flat strip on the cloth through the points [x, y] (physics)
+    if (points.length < 2) return;
+    const pos = [];
+    const idx = [];
+    for (let i = 0; i < points.length; i++) {
+      const [x, y] = points[i];
+      const [x0, y0] = points[Math.max(0, i - 1)];
+      const [x1, y1] = points[Math.min(points.length - 1, i + 1)];
+      let tx = x1 - x0;
+      let ty = y1 - y0;
+      const l = Math.hypot(tx, ty) || 1;
+      tx /= l;
+      ty /= l;
+      // world: (x, h, -y); normal across the strip in physics is (-ty, tx)
+      pos.push(x - ty * w, 0.0012, -(y + tx * w), x + ty * w, 0.0012, -(y - tx * w));
+      if (i > 0) {
+        const a = (i - 1) * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, mat);
+    m.renderOrder = 2;
+    marks.add(m);
+    ribbons.push(m);
+  }
+  function clearRibbons() {
+    for (const m of ribbons) {
+      marks.remove(m);
+      m.geometry.dispose();
+    }
+    ribbons.length = 0;
+  }
+
+  // ---------- table ----------
+  function setTable(preset, ids, snooker) {
+    if (table) {
+      scene.remove(table.group);
+      scene.remove(room.group);
+    }
+    if (ballSet) {
+      scene.remove(ballSet.group);
+      ballSet.dispose();
+    }
+    d = preset;
+    table = buildTable(d, maxAniso);
+    scene.add(table.group);
+    room = buildRoom(d);
+    scene.add(room.group);
+    room.setLights(lightsOn);
+    ext = table.extent;
+    ballSet = buildBallSet(d, ids, snooker, maxAniso);
+    scene.add(ballSet.group);
+    const R = d.ballRadius;
+    ghost.scale.setScalar(R);
+    ghostRing.scale.setScalar(R);
+    handRing.scale.setScalar(R);
+    shadowsDirty = true;
+    dirty = true;
+  }
+
+  // ---------- balls ----------
+  function setBalls(balls) {
+    for (const b of balls) ballSet.set(b.id, b.x, b.y, b.q, b.on);
+    shadowsDirty = true;
+    dirty = true;
+  }
+  function setBall(id, x, y, q, on, drop) {
+    ballSet.set(id, x, y, q, on, drop);
+  }
+
+  // ---------- cue and aim marks ----------
+  const tmpV = new THREE.Vector3();
+  const dirV = new THREE.Vector3();
+  function showCue(on) {
+    cue.cue.visible = on;
+    dirty = shadowsDirty = true;
+  }
+  function placeCue(cx, cy, angle, side, height, pull) {
+    tmpV.set(cx, d.ballRadius, -cy);
+    dirV.set(Math.cos(angle), 0, -Math.sin(angle));
+    cue.place(tmpV, dirV, side, height, 0.012 + pull, d.ballRadius);
+    dirty = shadowsDirty = true;
+  }
+  function setMarks(m) {
+    clearRibbons();
+    ghost.visible = ghostRing.visible = false;
+    if (!m) {
+      dirty = true;
+      return;
+    }
+    const R = d.ballRadius;
+    if (m.ghost) {
+      ghost.visible = ghostRing.visible = true;
+      ghost.position.set(m.ghost[0], R, -m.ghost[1]);
+      ghostRing.position.set(m.ghost[0], 0.0015, -m.ghost[1]);
+    }
+    const w = R * 0.08;
+    if (m.cueLine) ribbon(m.cueLine, mats.cue, w);
+    if (m.objLine) ribbon(m.objLine, mats.obj, w);
+    if (m.cueAfter) ribbon(m.cueAfter, mats.cue2, w * 0.8);
+    if (m.objAfter) ribbon(m.objAfter, mats.obj2, w * 0.8);
+    dirty = true;
+  }
+  function setHandRing(pos, ok) {
+    handRing.visible = !!pos;
+    if (pos) {
+      handRing.position.set(pos[0], 0.0015, -pos[1]);
+      handRing.material.color.setHex(ok ? 0x7fe08a : 0xff6b5b);
+    }
+    dirty = true;
+  }
+
+  // ---------- lights ----------
+  let lightsOn = true;
+  function setLights(on) {
+    lightsOn = on;
+    scene.environment = on ? env.on : env.off;
+    scene.environmentIntensity = on ? 0.6 : 0.85;
+    if (room) room.setLights(on);
+    dirty = shadowsDirty = true;
+  }
+
+  // ---------- picking ----------
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const cloth = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  function rayFrom(clientX, clientY) {
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+  }
+  function pickCloth(clientX, clientY, h = 0) {
+    rayFrom(clientX, clientY);
+    cloth.constant = -h;
+    const p = ray.ray.intersectPlane(cloth, tmpV);
+    return p ? [p.x, -p.z] : null;
+  }
+  function pickBall(clientX, clientY, extra = 1.4) {
+    // nearest ball to the ray, with a little extra radius so small balls are easy to tap
+    rayFrom(clientX, clientY);
+    const R = d.ballRadius;
+    let best = null;
+    let bestT = Infinity;
+    for (const [id, b] of ballSet.balls) {
+      if (!b.mesh.visible) continue;
+      const c = b.mesh.position;
+      const t = tmpV.copy(c).sub(ray.ray.origin).dot(ray.ray.direction);
+      if (t < 0) continue;
+      const dist = ray.ray.distanceToPoint(c);
+      if (dist < R * extra && t < bestT) {
+        bestT = t;
+        best = id;
+      }
+    }
+    return best;
+  }
+
+  // ---------- camera views ----------
+  function fitDistance(halfW, halfH) {
+    const v = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const h = Math.atan(Math.tan(v) * camera.aspect);
+    return Math.max(halfH / Math.tan(v), halfW / Math.tan(h));
+  }
+  let aimInfo = { x: 0, y: 0, angle: 0 };
+  const EYE = 0.74; // standing eye height above the cloth
+  const views = {
+    overview() {
+      const target = new THREE.Vector3(0.1 * ext.x / 1.5, -0.05, 0);
+      const offset = new THREE.Vector3(-1.05, 0.72, 0.95).normalize();
+      const dist = fitDistance(ext.x * 0.92, ext.z * 1.55) * 1.02;
+      return { target, position: target.clone().addScaledVector(offset, dist) };
+    },
+    top() {
+      const target = new THREE.Vector3(0, 0, 0);
+      const wide = camera.aspect >= 1;
+      // on a tall screen the table runs up the screen, so the camera sits just off the x axis
+      const dist = (wide ? fitDistance(ext.x * 1.06, ext.z * 1.06) : fitDistance(ext.z * 1.06, ext.x * 1.06)) + d.railTop;
+      return { target, position: wide ? new THREE.Vector3(0, dist, 0.0001) : new THREE.Vector3(-0.0001, dist, 0) };
+    },
+    cue() {
+      const a = aimInfo.angle;
+      const dx = Math.cos(a);
+      const dz = -Math.sin(a);
+      const cb = new THREE.Vector3(aimInfo.x, d.ballRadius, -aimInfo.y);
+      const target = cb.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(0.75)).setY(0);
+      const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(0.62)).setY(0.17);
+      return { target, position };
+    },
+    stand() {
+      // stand at the rail nearest the cue ball, looking across the table
+      const { x, y } = aimInfo;
+      const az = Math.hypot(x, y) < 0.05 ? Math.PI : Math.atan2(-y, x);
+      return { target: new THREE.Vector3(0, 0, 0), position: standPoint(az) };
+    },
+  };
+  function standPoint(az) {
+    // az: angle in the world x-z plane; walk a rounded box around the table
+    const hx = ext.x + 0.55;
+    const hz = ext.z + 0.55;
+    const dx = Math.cos(az);
+    const dz = Math.sin(az);
+    const t = Math.min(hx / Math.max(1e-6, Math.abs(dx)), hz / Math.max(1e-6, Math.abs(dz)));
+    return new THREE.Vector3(dx * t, EYE, dz * t);
+  }
+
+  let currentView = 'overview';
+  let tween = null;
+  let dirty = true;
+  let shadowsDirty = true;
+  const onViewChange = [];
+
+  function setStandMode(on) {
+    controls.enableZoom = !on;
+    controls.enablePan = !on;
+    controls.enableDamping = !on;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = 1.5;
+  }
+
+  function goTo(name, animate = true) {
+    currentView = name;
+    setStandMode(name === 'stand');
+    for (const f of onViewChange) f(name);
+    const to = views[name]();
+    if (!animate || reduceMotion) {
+      camera.position.copy(to.position);
+      controls.target.copy(to.target);
+      tween = null;
+      controls.update();
+      dirty = true;
+      return;
+    }
+    tween = { start: performance.now(), ms: 850, fromPos: camera.position.clone(), fromTarget: controls.target.clone(), to };
+    controls.enabled = false;
+  }
+  function follow() {
+    // keep the cue view or the standing view in step with the aim
+    if (currentView === 'cue') goTo('cue', false);
+  }
+
+  // A touch that only taps (to aim) must not end the cue view, so the view only changes
+  // once the camera actually moves under the finger.
+  let interacting = false;
+  const onUserMove = [];
+  controls.addEventListener('start', () => {
+    interacting = true;
+  });
+  controls.addEventListener('end', () => {
+    interacting = false;
+  });
+  controls.addEventListener('change', () => {
+    if (interacting) {
+      tween = null;
+      for (const f of onUserMove) f();
+      if (currentView !== 'stand' && currentView !== 'free') {
+        currentView = 'free';
+        for (const f of onViewChange) f('free');
+      }
+    }
+    if (currentView === 'stand' && !tween) {
+      // walking round: keep the eye at standing height on a path outside the rails
+      const off = camera.position.clone().sub(controls.target);
+      const az = Math.atan2(off.z, off.x);
+      const p = standPoint(az);
+      camera.position.copy(p);
+      controls.target.set(0, 0, 0);
+    }
+    const t = controls.target;
+    t.x = THREE.MathUtils.clamp(t.x, -ext.x, ext.x);
+    t.z = THREE.MathUtils.clamp(t.z, -ext.z, ext.z);
+    t.y = THREE.MathUtils.clamp(t.y, -0.2, 0.6);
+    dirty = true;
+  });
+
+  // ---------- sizing ----------
+  function resize() {
+    const w = stage.clientWidth || window.innerWidth;
+    const h = stage.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = camera.aspect >= 1 ? 40 : 52;
+    camera.updateProjectionMatrix();
+    if (d && currentView !== 'free' && currentView !== 'stand') goTo(currentView, false);
+    dirty = true;
+  }
+  new ResizeObserver(resize).observe(stage);
+
+  // ---------- frame loop ----------
+  const tickers = new Set();
+  let animating = 0;
+  const fps = { last: 0, avg: 16.7, slowFor: 0, el: null };
+  function setFpsMeter(el) {
+    fps.el = el;
+  }
+  let firstDraw = null;
+  renderer.setAnimationLoop((now) => {
+    if (tween) {
+      const k = Math.min(1, (now - tween.start) / tween.ms);
+      const e = ease(k);
+      camera.position.lerpVectors(tween.fromPos, tween.to.position, e);
+      controls.target.lerpVectors(tween.fromTarget, tween.to.target, e);
+      if (k >= 1) {
+        tween = null;
+        controls.enabled = true;
+      }
+      dirty = true;
+    }
+    for (const f of tickers) if (f(now)) dirty = shadowsDirty = true;
+    if (controls.update()) dirty = true;
+    if (!dirty && !animating) {
+      fps.last = 0;
+      return;
+    }
+    if (fps.last) {
+      const dt = now - fps.last;
+      fps.avg += (dt - fps.avg) * 0.05;
+      // Keep the game smooth: if frames run slow for a while, draw fewer pixels.
+      if (animating && fps.avg > 24 && pixelRatio > 1.01) {
+        fps.slowFor += dt;
+        if (fps.slowFor > 1500) {
+          pixelRatio = Math.max(1, pixelRatio - 0.25);
+          renderer.setPixelRatio(pixelRatio);
+          resize();
+          fps.slowFor = 0;
+        }
+      } else fps.slowFor = 0;
+      if (fps.el) fps.el.textContent = `${Math.round(1000 / fps.avg)} fps · ${pixelRatio.toFixed(2)}x`;
+    }
+    fps.last = now;
+    dirty = false;
+    if (room) room.lamp.visible = camera.position.y < room.topY - 0.05;
+    renderer.shadowMap.needsUpdate = shadowsDirty;
+    shadowsDirty = false;
+    renderer.render(scene, camera);
+    if (firstDraw) {
+      firstDraw();
+      firstDraw = null;
+    }
+  });
+
+  return {
+    renderer,
+    camera,
+    controls,
+    get view() {
+      return currentView;
+    },
+    get d() {
+      return d;
+    },
+    setTable,
+    setBalls,
+    setBall,
+    showCue,
+    placeCue,
+    setMarks,
+    setHandRing,
+    setLights,
+    pickCloth,
+    pickBall,
+    goTo,
+    follow,
+    setAim(x, y, angle) {
+      aimInfo = { x, y, angle };
+    },
+    onViewChange: (f) => onViewChange.push(f),
+    onUserMove: (f) => onUserMove.push(f),
+    addTicker: (f) => tickers.add(f),
+    removeTicker: (f) => tickers.delete(f),
+    setAnimating(on) {
+      animating = Math.max(0, animating + (on ? 1 : -1));
+      dirty = true;
+    },
+    touch() {
+      dirty = shadowsDirty = true;
+    },
+    setFpsMeter,
+    onFirstDraw(f) {
+      firstDraw = f;
+    },
+    resize,
+  };
+}
