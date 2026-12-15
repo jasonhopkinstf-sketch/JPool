@@ -29,7 +29,7 @@ export function createStroke(o) {
 
   const padW = () => pad.clientWidth || 90;
   // Thumb travel for a full backswing: a short, comfortable thumb stroke.
-  const travel = () => Math.min((pad.clientHeight || 300) * 0.4, 150);
+  const travel = () => Math.min((pad.clientHeight || 220) * 0.4, 75);
   const lineP = () => LINE_PX / travel();
   // The strike line sits a little above where the thumb lands, so practice strokes that
   // come back to the start do not fire the shot by accident.
@@ -45,6 +45,7 @@ export function createStroke(o) {
     knob.style.transform = 'translateY(0px)';
     focusRing.className = 'focus-ring';
     anchor(null);
+    o.onHold?.(null);
     setGauge(0, 0);
     o.onPull?.(0, 0);
   }
@@ -79,6 +80,7 @@ export function createStroke(o) {
     pad.classList.add('active');
     // the strike line starts where the thumb lands
     anchor(e.clientY - pad.getBoundingClientRect().top);
+    buzz(14); // the thumb is on the cue
     o.onStart?.();
   });
 
@@ -94,7 +96,7 @@ export function createStroke(o) {
     // Sliding the thumb off the side of the pad cancels the shot.
     const r = pad.getBoundingClientRect();
     if (e.clientX < r.left - padW() * 0.6 || e.clientX > r.right + padW() * 0.6) {
-      buzz([6, 30, 6]);
+      buzz([20, 40, 20]);
       o.onCancel?.('Slid off the pad: shot cancelled.');
       reset();
       return;
@@ -121,9 +123,10 @@ export function createStroke(o) {
     if (p > s.maxBack) s.maxBack = p;
 
     // Ticks as the cue goes back, like the feel of a cue sliding through the bridge.
-    if (Math.abs(p - s.lastTickP) > 0.07) {
+    // Phone motors barely register pulses under about 10 ms, so each tick is a firm 12 ms.
+    if (Math.abs(p - s.lastTickP) > 0.12) {
       s.lastTickP = p;
-      if (p > 0) buzz(3);
+      if (p > 0) buzz(12);
     }
 
     // Holding still: focus.
@@ -146,7 +149,18 @@ export function createStroke(o) {
 
     // Crossing the start line going forward, after a real backswing, is the strike.
     s.lastMoveT = t;
-    if (p < -lineP() && prev.p >= -lineP() && lastBack > 0.03) deliver(t, p);
+    if (p < -lineP() && prev.p >= -lineP() && lastBack > 0.03) {
+      deliver(t, p);
+      return;
+    }
+    // Once the aim circle has closed (focus), a quick flick forward is enough: the thumb
+    // need not reach the line.
+    if (s.focus && s.dir < 0 && lastBack > 0.05 && lastBack - p > Math.min(0.2, lastBack * 0.5)) {
+      const rec = s.samples.filter((q) => q.t >= t - 45);
+      const v0 = rec[0] || prev;
+      const vf = (v0.p - p) / Math.max(0.008, (t - v0.t) / 1000);
+      if (vf > 2.5) deliver(t, p);
+    }
   });
 
   // Focus is timed even while the thumb does not move, so it runs on a clock.
@@ -160,7 +174,7 @@ export function createStroke(o) {
       s.ext = { t: last.t, p: last.p, x: last.x };
       setGauge(rangeFor(last.p), 0);
       o.onPull?.(clamp(last.p, 0, 1.1) * MAX_PULL, rangeFor(last.p));
-      buzz(4);
+      buzz(14);
     }
     const held = (now() - s.stillSince) / 1000;
     const win = settings().focusWindow;
@@ -168,7 +182,8 @@ export function createStroke(o) {
       s.focus = true;
       pad.classList.add('focused');
       focusRing.classList.add('on');
-      buzz(14);
+      buzz([35, 45, 35]); // the aim circle has closed: flick forward
+
       o.onFocus?.(true);
     }
     if (s.focus && held >= win * 2.5) {
@@ -178,9 +193,11 @@ export function createStroke(o) {
       pad.classList.add('lost');
       focusRing.classList.remove('on');
       focusRing.classList.add('lost');
-      buzz([5, 50, 5]);
+      buzz([20, 60, 20]);
       o.onFocus?.(false, true);
     }
+    // How far the aim circle has closed: 0 as the thumb settles back, 1 at focus.
+    o.onHold?.(s.focus ? 1 : s.maxBack > 0.03 && !s.lost ? clamp(held / win, 0, 1) : 0, s.focus, s.lost);
   }, 50);
 
   const end = (e) => {
@@ -192,7 +209,8 @@ export function createStroke(o) {
     const back = lastBackDepth(s, last.p);
     const recent = s.samples.filter((q) => q.t >= t - 60);
     const v = recent.length > 1 ? (recent[0].p - last.p) / Math.max(0.016, (last.t - recent[0].t) / 1000) : 0;
-    if (e.type === 'pointerup' && s.dir < 0 && back > 0.08 && last.p < back * 0.5 && v > 2 && t - s.lastMoveT < 60) {
+    const flick = s.focus ? back > 0.05 && last.p < back * 0.85 && v > 1.5 : back > 0.08 && last.p < back * 0.5 && v > 2;
+    if (e.type === 'pointerup' && s.dir < 0 && flick && t - s.lastMoveT < 60) {
       deliver(t, Math.min(last.p, -lineP() - 0.001));
       return;
     }
@@ -254,7 +272,7 @@ export function createStroke(o) {
     } else if (backsR.length === 1) settle = 0.55;
 
     const out = { speed, range, frac, drift, settle, focus: st.focus, feathers, pull: b * MAX_PULL };
-    buzz(Math.round(8 + 30 * clamp(speed / MAX_SPEED, 0, 1)));
+    buzz(Math.round(20 + 50 * clamp(speed / MAX_SPEED, 0, 1)));
     reset();
     o.onShot?.(out);
   }
@@ -388,7 +406,7 @@ export function createAimWheel(el, ribs, fineBtn, nudgeL, nudgeR, onDelta, buzz)
     acc += Math.abs(dx);
     if (acc > 14) {
       acc = 0;
-      buzz(2);
+      buzz(6);
     }
   });
   const up = () => {
@@ -402,7 +420,7 @@ export function createAimWheel(el, ribs, fineBtn, nudgeL, nudgeR, onDelta, buzz)
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       go();
-      buzz(3);
+      buzz(8);
       let n = 0;
       timer = setInterval(() => {
         n++;

@@ -19,7 +19,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------- settings, kept on this phone ----------
 const DEFAULTS = {
   forgiveness: 'club', focusWindow: 1, aimLines: 'object', ballInHand: 'anywhere', cameraHold: 1.5,
-  lights: 'on', sound: 'on', haptics: 'on', hand: 'right', fps: 'off', game: 'eight', opp: 'club',
+  lights: 'on', sound: 'on', haptics: 'on', padSide: 'left', aimSide: 'right', fps: 'off', game: 'eight', opp: 'club',
 };
 const KEY = 'jpool.settings.v1';
 let S = { ...DEFAULTS };
@@ -287,6 +287,14 @@ function preview() {
   const c = cueBall();
   const R = G.d.ballRadius;
   const gh = ghostFor(c.x, c.y, G.aim);
+  G.contact = gh.obj
+    ? (() => {
+        const ux = gh.ghost[0] - gh.obj.x;
+        const uy = gh.ghost[1] - gh.obj.y;
+        const n = Math.hypot(ux, uy) || 1;
+        return [gh.obj.x + (ux / n) * R * 1.02, gh.obj.y + (uy / n) * R * 1.02];
+      })()
+    : null;
   const marks = {};
   let line = '';
   if (gh.obj) {
@@ -434,6 +442,13 @@ const stroke = createStroke({
     if (!G.inGame) return;
     const c = cueBall();
     world.placeCue(c.x, c.y, G.aim, G.tip.side, G.tip.height, pull);
+  },
+  onHold(k, focus, lost) {
+    if (k == null || !G.inGame || G.phase !== 'aim' || !human() || !G.contact) {
+      world.setFocusAim(null);
+      return;
+    }
+    world.setFocusAim(G.contact, k, lost ? 'lost' : focus ? 'focus' : '');
   },
   onCancel(msg) {
     G.pull = 0;
@@ -1130,7 +1145,11 @@ $('hapticTest').addEventListener('click', () => {
 function applySettings() {
   world.setLights(S.lights === 'on');
   sound.setSoundEnabled(S.sound === 'on');
-  document.body.classList.toggle('lefty', S.hand === 'left');
+  // The stroke pad sits on its chosen side and the spin disc on the other; the aim wheel
+  // sits toward its own chosen side, so both can be under one thumb or one under each.
+  document.body.classList.toggle('lefty', S.padSide === 'left');
+  document.body.classList.toggle('aim-left', S.aimSide === 'left');
+  document.body.classList.toggle('aim-right', S.aimSide !== 'left');
   $('fps').hidden = S.fps !== 'on';
   world.setFpsMeter(S.fps === 'on' ? $('fps') : null);
   if (G.inGame) schedulePreview();
