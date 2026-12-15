@@ -36,6 +36,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Tests and web build
+        env:
+          VITE_BUILD: ${{ github.run_number }}   # the build's own number, for its in-app update check (src/update.js)
         run: |
           npm ci
           npm test
@@ -84,5 +86,5 @@ jobs:
           VERSION: ${{ steps.shell.outputs.version }}
         run: |
           gh release delete phone --cleanup-tag --yes || true
-          gh release create phone jpool.apk --target "$GITHUB_SHA" --prerelease --title "Phone build v$VERSION" \
+          gh release create phone jpool.apk --target "$GITHUB_SHA" --prerelease --title "Phone build v$VERSION (build $GITHUB_RUN_NUMBER)" \
             --notes "Built from ${GITHUB_SHA::7}. Open jpool.apk on the phone and install it; a new build installs over the old one."

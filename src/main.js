@@ -9,6 +9,7 @@ import { createStroke, createTipDisc, createAimWheel, applyErrors, MAX_PULL } fr
 import * as sound from './sound.js';
 import SimWorker from './sim.worker.js?worker&inline';
 import { version as VERSION } from '../package.json';
+import { checkForUpdate } from './update.js';
 
 const $ = (id) => document.getElementById(id);
 const loading = $('loading');
@@ -1141,6 +1142,7 @@ window.addEventListener('unhandledrejection', (e) => toast(`Something went wrong
 
 // ---------- version, shown small in the corner ----------
 $('ver').textContent = `v${VERSION}`;
+checkForUpdate();
 
 // ---------- start: a racked table behind the menu ----------
 applySettings();
