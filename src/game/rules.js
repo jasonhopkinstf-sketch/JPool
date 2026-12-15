@@ -182,6 +182,14 @@ export function judge(fs, sum, after, d, rulesOpt = {}) {
     if (sum.cuePotted) next.ballInHand = 'anywhere';
     res.continues = true;
     res.message = potted.length ? `Potted ${potted.length === 1 ? 'a ball' : potted.length + ' balls'}.` : '';
+    if (fs.kind === 'practiceSnooker') {
+      // As in a real break: colours go back on their spots while any red is left.
+      const sp = spots('snooker', d);
+      const colourSpots = [SNK.black, SNK.pink, SNK.blue, SNK.brown, SNK.green, SNK.yellow].map((id) => sp[id]);
+      const redsLeft = balls.some((b) => b.on && isRed(b.id));
+      if (redsLeft) for (const id of potted) if (!isRed(id)) respot(balls, id, sp[id], d, colourSpots);
+    }
+    if (potted.length && !balls.some((b) => b.on && b.id !== 0)) res.message = 'Table cleared. Pick a layout to go again.';
     next.message = res.message;
     return { next, res };
   }

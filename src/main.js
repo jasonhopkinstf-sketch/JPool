@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PRESETS } from './dims.js';
 import { createWorld } from './world.js';
 import { tableGeometry, simulate, strike, paramsFor, cloneBalls } from './physics/engine.js';
+import { practiceFrame, layoutsFor } from './game/layouts.js';
 import { GAMES, newFrame, judge, summarise, legalTargets, placeAllowed, ballOnText, pointsRemaining, spots, isRed, COLOUR_NAME } from './game/rules.js';
 import { planShot, LEVELS } from './game/ai.js';
 import { potAim, positionSearch, describeShot } from './game/position.js';
@@ -20,6 +21,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEFAULTS = {
   forgiveness: 'club', focusWindow: 1, aimLines: 'object', ballInHand: 'anywhere', cameraHold: 1.5,
   lights: 'on', sound: 'on', haptics: 'on', padSide: 'left', aimSide: 'right', fps: 'off', game: 'eight', opp: 'club',
+  poolLayout: 'spread', snookerLayout: 'spread',
 };
 const KEY = 'jpool.settings.v1';
 let S = { ...DEFAULTS };
@@ -190,7 +192,8 @@ function startGame(kind, opp, keepScore = false) {
   setupTable(kind);
   if (!keepScore) G.frames = [0, 0];
   const breaker = keepScore ? (G.frames[0] + G.frames[1]) % 2 : 0;
-  G.fs = newFrame(kind, G.d, { breaker });
+  G.fs = isPractice() ? practiceFrame(kind, currentLayout(), G.d) : newFrame(kind, G.d, { breaker });
+  G.layoutsOpen = false;
   if (isPractice()) G.players = [{ name: 'You', human: true }];
   else if (opp === 'friend') G.players = [{ name: 'Player 1', human: true }, { name: 'Player 2', human: true }];
   else G.players = [{ name: 'You', human: true }, { name: `Computer · ${LEVELS[opp].name}`, human: false, level: opp }];
@@ -205,6 +208,22 @@ function startGame(kind, opp, keepScore = false) {
   $('p1').hidden = isPractice();
   world.goTo('overview', false);
   nextTurn();
+  if (isPractice()) {
+    const tip = layoutsFor(kind).find((l) => l.id === G.fs.layout)?.tip;
+    if (tip) toast(`${tip} Drag the white to place it.`);
+  }
+}
+
+// ---------- practice layouts ----------
+const layoutKey = () => (G.kind === 'practiceSnooker' ? 'snookerLayout' : 'poolLayout');
+function currentLayout() {
+  const list = layoutsFor(G.kind);
+  return list.some((l) => l.id === S[layoutKey()]) ? S[layoutKey()] : list[0].id;
+}
+function chooseLayout(id) {
+  S[layoutKey()] = id;
+  save();
+  startGame(G.kind, S.opp);
 }
 
 // ---------- aiming ----------
@@ -986,7 +1005,26 @@ function setActions() {
         setAim(keep);
       });
     }
-    add('Re-rack', () => startGame(G.kind, S.opp));
+    const list = layoutsFor(G.kind);
+    const cur = list.find((l) => l.id === currentLayout());
+    add(cur.id === 'spread' ? 'New spread' : cur.id === 'rack' ? 'Re-rack' : 'Reset', () => startGame(G.kind, S.opp));
+    add(`Layout: ${cur.name}`, () => {
+      G.layoutsOpen = !G.layoutsOpen;
+      setActions();
+    }, G.layoutsOpen);
+    if (G.layoutsOpen) {
+      const row = document.createElement('div');
+      row.className = 'layouts';
+      for (const l of list) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = l.name;
+        if (l.id === cur.id) b.classList.add('on');
+        b.addEventListener('click', () => chooseLayout(l.id));
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    }
   }
 }
 
