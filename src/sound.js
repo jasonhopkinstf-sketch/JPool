@@ -1,6 +1,64 @@
-// Table sounds, synthesised with Web Audio so the game ships no sample files yet.
-// Each call varies pitch and level a little so no two hits sound the same. The spec's
-// recorded samples can replace these later: the calls stay the same.
+// Table sounds. Cue strikes, ball-on-ball clicks and cushion knocks come from Jason's own
+// recording of real hits (src/sounds, cut from one phone recording on Dec 16, 2026); the
+// pocket, jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips
+// have loaded, or if they cannot be decoded, the synthesised versions play instead.
+import cue1 from './sounds/cue1.wav?inline';
+import cue2 from './sounds/cue2.wav?inline';
+import cue3 from './sounds/cue3.wav?inline';
+import ball1 from './sounds/ball1.wav?inline';
+import ball2 from './sounds/ball2.wav?inline';
+import ball3 from './sounds/ball3.wav?inline';
+import ball4 from './sounds/ball4.wav?inline';
+import ball5 from './sounds/ball5.wav?inline';
+import knock1 from './sounds/knock1.wav?inline';
+import knock2 from './sounds/knock2.wav?inline';
+import knock3 from './sounds/knock3.wav?inline';
+
+const SAMPLE_URLS = {
+  cue: [cue1, cue2, cue3],
+  ball: [ball1, ball2, ball3, ball4, ball5],
+  cushion: [knock1, knock2, knock3],
+};
+const samples = { cue: [], ball: [], cushion: [] };
+let loading = false;
+function loadSamples() {
+  if (loading || !ctx) return;
+  loading = true;
+  for (const [kind, urls] of Object.entries(SAMPLE_URLS)) {
+    for (const url of urls) {
+      fetch(url)
+        .then((r) => r.arrayBuffer())
+        .then((b) => ctx.decodeAudioData(b))
+        .then((buf) => samples[kind].push(buf))
+        .catch(() => {
+          /* this clip stays synthesised */
+        });
+    }
+  }
+}
+let lastPick = {};
+// Plays one of the recorded clips: a different take from last time, pitch varied a few
+// per cent, louder and brighter for harder hits. Returns false when none is loaded.
+function playSample(kind, v, pan, when, rate = 1) {
+  const list = samples[kind];
+  if (!list || !list.length) return false;
+  let i = Math.floor(Math.random() * list.length);
+  if (list.length > 1 && i === lastPick[kind]) i = (i + 1) % list.length;
+  lastPick[kind] = i;
+  const src = ctx.createBufferSource();
+  src.buffer = list[i];
+  src.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * 0.04);
+  // Soft hits are duller as well as quieter.
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 1800 + 18000 * Math.pow(v, 0.7);
+  f.Q.value = 0.5;
+  const g = out(pan, when);
+  g.gain.value = Math.pow(v, 0.8) * 0.95;
+  src.connect(f).connect(g);
+  src.start(when);
+  return true;
+}
 
 let ctx = null;
 let master = null;
@@ -48,6 +106,7 @@ export function unlockAudio() {
     const data = noiseBuf.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
+  loadSamples();
   if (ctx.state === 'suspended') ctx.resume();
 }
 
@@ -118,16 +177,19 @@ export function play(kind, speed = 1, pan = 0, delay = 0) {
   const v = lvl(speed, kind === 'cue' ? 7 : 5);
   switch (kind) {
     case 'cue': // leather tip on the ball: a dull tock
+      if (playSample('cue', Math.max(0.04, v), pan, when, 1)) break;
       noise('bandpass', 1400 * vary(), 0.9, 0.014, 0.45 * v + 0.06, pan, when);
       knock(520 * vary(), 300, 0.04, 0.3 * v + 0.05, pan, when);
       break;
     case 'ball': // ball on ball: a crack, harder hits brighter
+      if (playSample('ball', Math.max(0.04, v), pan, when, 1 / heavy)) break;
       noise('bandpass', (1700 + 900 * v) / heavy * vary(0.1), 0.7, 0.007 + 0.004 * v, 0.9 * v + 0.03, pan, when);
       noise('highpass', 3500, 0.5, 0.003, 0.35 * v, pan, when);
       knock((820 / heavy) * vary(0.08), 520 / heavy, 0.03, 0.4 * v + 0.02, pan, when);
       knock(210 * vary(0.1), 140, 0.05, 0.25 * v, pan, when);
       break;
     case 'cushion': // ball into rubber: a soft dull thud
+      if (playSample('cushion', Math.max(0.04, v), pan, when, 1)) break;
       knock(170 * vary(0.1), 90, 0.08, 0.5 * v + 0.02, pan, when);
       noise('lowpass', 600, 0.7, 0.05, 0.3 * v, pan, when);
       break;
