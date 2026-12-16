@@ -564,6 +564,13 @@ const shotMode = createShotMode({
   skip: $('shotSkip'),
   feel,
   settings: () => S,
+  // the strike line sits where the shot view shows the back of the white
+  lineAt() {
+    const c = cueBall();
+    if (!c || !world.screenIn) return null;
+    const R = G.d.ballRadius;
+    return world.screenIn('shot', c.x - Math.cos(G.aim) * R, c.y - Math.sin(G.aim) * R, R).y;
+  },
   onCue(u) {
     if (!G.inGame) return;
     const c = cueBall();
@@ -1127,7 +1134,7 @@ async function execShotInner(shot, info, token) {
   const potted = sum.potted.filter((id) => id !== 0).length;
   const counted = potted && !res.foul ? potted : 0;
   G.pots += counted;
-  G.last = { pre, r, shot, counted };
+  G.last = { pre, r, shot, counted, potted };
   G.phase = 'playing';
   userLooked = false;
   setTimeout(() => world.showCue(false), 380);
@@ -1279,7 +1286,13 @@ async function afterShot(res) {
     return;
   }
   const hold = S.cameraHold;
-  if (hold < 50 && !userLooked && world.view !== 'stand' && world.view !== 'overview') {
+  if (G.last && G.last.potted && world.view !== 'top') {
+    // A ball went down: pull back to the whole table from above so the layout for the next
+    // shot is easy to read, whatever the camera setting or where the view was moved to.
+    await wait(Math.min(hold, 1.5) * 1000);
+    if (token !== G.token) return;
+    world.goTo('top');
+  } else if (hold < 50 && !userLooked && world.view !== 'stand' && world.view !== 'overview') {
     await wait(hold * 1000);
     if (token !== G.token) return;
     if (!userLooked && world.view !== 'overview') world.goTo('overview');
