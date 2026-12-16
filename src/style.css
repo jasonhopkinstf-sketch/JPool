@@ -173,3 +173,9 @@ body.cue-mode .cueup { min-height: 72px; font-size: 18px; }
 .stroke-card[hidden] { display: none; }
 .stroke-card canvas { display: block; width: 240px; height: 84px; margin-top: 4px; }
 .sheet-card .menu-ver { margin: -6px 0 8px; font-size: 12px; color: var(--muted); }
+
+/* 0.3.7: hold Look to glance left or right from the shot view */
+.shot-glance { position: absolute; top: 40%; z-index: 1; min-width: 64px; min-height: 56px; padding: 0 12px; border-radius: 16px; font-size: 15px; background: rgba(10,14,12,0.55); color: #fff; border: 1px solid rgba(255,255,255,0.3); touch-action: none; -webkit-touch-callout: none; }
+.shot-glance.left { left: 36px; }
+.shot-glance.right { right: 10px; }
+.shot-glance:active { background: rgba(255,214,102,0.35); }

@@ -364,6 +364,14 @@ export function createWorld(stage) {
     return Math.max(halfH / Math.tan(v), halfW / Math.tan(h));
   }
   let aimInfo = { x: 0, y: 0, angle: 0 };
+  // A glance turns the head left or right from the cue and shot views: the eye stays put
+  // and only the direction it looks in turns (radians, positive is to the left).
+  let glance = 0;
+  const UP = new THREE.Vector3(0, 1, 0);
+  function turnHead(v) {
+    if (glance) v.target.sub(v.position).applyAxisAngle(UP, glance).add(v.position);
+    return v;
+  }
   const EYE = 0.74; // standing eye height above the cloth
   const views = {
     overview() {
@@ -387,7 +395,7 @@ export function createWorld(stage) {
       const target = cb.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(0.75)).setY(0);
       const eye = eyeBehind(0.62, 0.17);
       const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(eye.back)).setY(eye.h);
-      return { target, position };
+      return turnHead({ target, position });
     },
     shot() {
       // down the cue: the eye a little above the cue, half a metre behind the cue ball,
@@ -399,7 +407,7 @@ export function createWorld(stage) {
       const target = cb.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(0.55)).setY(d.ballRadius * 0.6);
       const eye = eyeBehind(0.5, 0.135);
       const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(eye.back)).setY(eye.h);
-      return { target, position };
+      return turnHead({ target, position });
     },
     stand() {
       // stand at the rail nearest the cue ball, looking across the table
@@ -590,7 +598,11 @@ export function createWorld(stage) {
     // Where a point on the table shows on screen (client pixels) once the camera has
     // settled in a view: x, y on the cloth plane, h above it.
     screenIn(name, x, y, h) {
+      // measured with the head straight, since a glance always springs back
+      const g = glance;
+      glance = 0;
       const to = views[name]();
+      glance = g;
       const cam = camera.clone();
       cam.position.copy(to.position);
       cam.lookAt(to.target);
@@ -598,6 +610,15 @@ export function createWorld(stage) {
       const p = new THREE.Vector3(x, h, -y).project(cam);
       const r = renderer.domElement.getBoundingClientRect();
       return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+    },
+    setGlance(a, apply = true) {
+      glance = a;
+      if (!apply || (currentView !== 'cue' && currentView !== 'shot')) return;
+      if (tween) tween.to = views[currentView]();
+      else goTo(currentView, false);
+    },
+    get glance() {
+      return glance;
     },
     setAim(x, y, angle) {
       aimInfo = { x, y, angle };

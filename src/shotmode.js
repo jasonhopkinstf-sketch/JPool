@@ -424,6 +424,7 @@ export function createShotMode(o) {
   el.addEventListener('pointerdown', (e) => {
     if (!active || touch) return;
     if (e.target.closest('button')) return;
+    if (o.blocked?.()) return; // looking round: no stroke until the head comes back
     e.preventDefault();
     el.setPointerCapture?.(e.pointerId);
     const y = e.clientY;
