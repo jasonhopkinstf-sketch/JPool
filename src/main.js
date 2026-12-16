@@ -3,12 +3,13 @@ import { PRESETS } from './dims.js';
 import { createWorld } from './world.js';
 import { tableGeometry, simulate, strike, paramsFor, cloneBalls } from './physics/engine.js';
 import { practiceFrame, layoutsFor } from './game/layouts.js';
-import { autoShot } from './game/auto.js';
+import { autoShot, firstOnLine, cleanPace } from './game/auto.js';
 import { GAMES, newFrame, judge, summarise, legalTargets, placeAllowed, ballOnText, pointsRemaining, spots, isRed, COLOUR_NAME } from './game/rules.js';
-import { planShot, LEVELS } from './game/ai.js';
+import { planShot, LEVELS, potCandidates } from './game/ai.js';
 import { potAim, positionSearch, describeShot } from './game/position.js';
 import { createStroke, createTipDisc, createAimWheel, applyErrors, MAX_PULL } from './stroke.js';
 import * as sound from './sound.js';
+import { createShotMode, assistPower } from './shotmode.js';
 import SimWorker from './sim.worker.js?worker&inline';
 import { version as VERSION } from '../package.json';
 import { checkForUpdate } from './update.js';
@@ -23,6 +24,9 @@ const DEFAULTS = {
   forgiveness: 'club', focusWindow: 1, aimLines: 'object', ballInHand: 'anywhere', cameraHold: 1.5,
   lights: 'on', sound: 'on', haptics: 'on', padSide: 'left', aimSide: 'right', fps: 'off', game: 'eight', opp: 'club',
   poolLayout: 'spread', snookerLayout: 'spread',
+  // Training wheels, all on to start: the down-the-cue stroke, power help toward a clean
+  // pace, a steadier aim, and the target marks (power band and the closing ring).
+  strokeMode: 'cue', aidPower: 'on', aidAim: 'on', aidMarks: 'on',
 };
 const KEY = 'jpool.settings.v1';
 let S = { ...DEFAULTS };
@@ -201,6 +205,7 @@ function setupTable(kind) {
 
 function startGame(kind, opp, keepScore = false) {
   G.token++;
+  exitShot(false);
   setupTable(kind);
   if (!keepScore) G.frames = [0, 0];
   const breaker = keepScore ? (G.frames[0] + G.frames[1]) % 2 : 0;
@@ -491,12 +496,102 @@ const stroke = createStroke({
   onShot(st) {
     if (G.phase !== 'aim' || !human()) return;
     hideHint();
-    const { shot, miscue } = applyErrors(st, G.aim, G.tip, S);
-    G.previewSpeed = clamp(st.speed, 0.6, 6);
+    const helped = helpStroke(st);
+    const { shot, miscue } = applyErrors(helped, G.aim, G.tip, errCfg());
+    G.previewSpeed = clamp(helped.speed, 0.6, 6);
     if (miscue) toast('Miscue', true);
     execShot(shot, { pull: st.pull, focus: st.focus });
   },
 });
+
+// ---------- training aids ----------
+// Aim help plays as Learner forgiveness and halves the sideways push of a crooked stroke.
+const errCfg = () => (S.aidAim === 'on' ? { ...S, forgiveness: 'learner' } : S);
+function helpStroke(st) {
+  let out = { ...st };
+  if (S.aidAim === 'on') out.drift = (st.drift || 0) * 0.5;
+  if (S.aidPower === 'on') {
+    const t = targetPace();
+    if (t) out.speed = assistPower(st.speed, t).speed;
+  }
+  return out;
+}
+
+// The pace to aim for on this shot: Position play's pace if one is set, otherwise a clean
+// pot pace for the ball on the line of aim into the pocket that line points at.
+function targetPace() {
+  if (!G.inGame || !G.fs) return null;
+  if (G.pos && G.pos.target) return G.previewSpeed;
+  const c = cueBall();
+  if (!c) return null;
+  const id = firstOnLine(G.fs.balls, G.d.ballRadius, G.aim);
+  if (id == null) return null;
+  let best = null;
+  for (const k of potCandidates(G.fs.balls, [id], G.geom, c.x, c.y)) {
+    const da = Math.abs(Math.atan2(Math.sin(k.angle - G.aim), Math.cos(k.angle - G.aim)));
+    if (da < (4 * Math.PI) / 180 && (!best || da < best.da)) best = { da, k };
+  }
+  return best ? cleanPace(best.k) : null;
+}
+
+// ---------- shot mode: down the cue, the screen as the cue arm ----------
+let shotView = null;
+const shotMode = createShotMode({
+  el: $('shotMode'),
+  meter: $('shotMeter'),
+  buzz,
+  settings: () => S,
+  onCue(u) {
+    if (!G.inGame) return;
+    const c = cueBall();
+    world.placeCue(c.x, c.y, G.aim, G.tip.side, G.tip.height, u);
+  },
+  onSteady(k, state) {
+    if (S.aidMarks !== 'on' || !G.contact) {
+      world.setFocusAim(null);
+      return;
+    }
+    world.setFocusAim(G.contact, k, state);
+  },
+  onStrike(st) {
+    if (G.phase !== 'aim' || !human()) return;
+    const c = cueBall();
+    // the tip meets the ball now: the cue's sound comes with the haptic tick
+    sound.play('cue', st.speed, 0);
+    const helped = helpStroke(st);
+    const { shot, miscue } = applyErrors(helped, G.aim, G.tip, errCfg());
+    G.previewSpeed = clamp(helped.speed, 0.6, 6);
+    world.setFocusAim(null);
+    exitShot(false);
+    if (miscue) toast('Miscue', true);
+    execShot(shot, { pull: st.pull, focus: st.focus, struck: true, cx: c.x, cy: c.y });
+  },
+});
+
+function enterShot() {
+  if (G.phase !== 'aim' || !human() || shotMode.active) return;
+  sound.unlockAudio();
+  hideHint();
+  shotView = world.view;
+  document.body.classList.add('in-shot');
+  world.showCue(true);
+  world.goTo('shot', true);
+  shotMode.open(S.aidPower === 'on' || S.aidMarks === 'on' ? targetPace() : null);
+  if (S.aidMarks === 'on' && G.contact) world.setFocusAim(G.contact, 0, '');
+}
+function exitShot(back = true) {
+  if (!shotMode.active && !document.body.classList.contains('in-shot')) return;
+  shotMode.close();
+  document.body.classList.remove('in-shot');
+  world.setFocusAim(null);
+  if (back) {
+    const c = cueBall();
+    if (c) world.placeCue(c.x, c.y, G.aim, G.tip.side, G.tip.height, 0);
+    world.goTo(shotView && shotView !== 'shot' ? shotView : 'overview', true);
+  }
+}
+$('shotBack').addEventListener('click', () => exitShot(true));
+$('cueUp').addEventListener('click', enterShot);
 const tipDisc = createTipDisc($('tip'), $('tipDot'), (side, height) => {
   G.tip = { side, height };
   if (!G.inGame || G.phase !== 'aim') return;
@@ -826,10 +921,15 @@ async function execShotInner(shot, info, token) {
   const simP = runSim(pre.balls, shot);
   // The cue goes through: a quick push from the backswing to the ball.
   const c = cueBall();
-  const from = info.pull || 0.05;
-  const ms = clamp((from / Math.max(0.5, shot.speed)) * 1000 * 0.8, 40, 160);
-  await animate(ms, (k) => world.placeCue(c.x, c.y, shot.angle, shot.side, shot.height, from * (1 - k) - 0.012 * k));
-  sound.play('cue', shot.speed, panFor(c.x, c.y));
+  if (info.struck) {
+    // struck in shot mode: the cue is already at the ball and its sound has played
+    world.placeCue(c.x, c.y, shot.angle, shot.side, shot.height, -0.012);
+  } else {
+    const from = info.pull || 0.05;
+    const ms = clamp((from / Math.max(0.5, shot.speed)) * 1000 * 0.8, 40, 160);
+    await animate(ms, (k) => world.placeCue(c.x, c.y, shot.angle, shot.side, shot.height, from * (1 - k) - 0.012 * k));
+    sound.play('cue', shot.speed, panFor(c.x, c.y));
+  }
   const r = await simP;
   if (token !== G.token) return;
   const sum = summarise(r.events);
@@ -1190,6 +1290,7 @@ function pick(groupId, attr, value) {
   for (const b of document.querySelectorAll(`#${groupId} [data-${attr}]`)) b.setAttribute('aria-pressed', String(b.dataset[attr] === value));
 }
 function openMenu() {
+  exitShot(false);
   if (G.phase === 'aim') stroke.enable(false);
   $('resumeBtn').hidden = !G.inGame || G.phase === 'over';
   pick('gameChoice', 'game', S.game);
@@ -1265,6 +1366,7 @@ function applySettings() {
   // The stroke pad sits on its chosen side and the spin disc on the other; the aim wheel
   // sits toward its own chosen side, so both can be under one thumb or one under each.
   document.body.classList.toggle('lefty', S.padSide === 'left');
+  document.body.classList.toggle('cue-mode', S.strokeMode === 'cue');
   document.body.classList.toggle('aim-left', S.aimSide === 'left');
   document.body.classList.toggle('aim-right', S.aimSide !== 'left');
   $('fps').hidden = S.fps !== 'on';
@@ -1289,4 +1391,4 @@ world.setBalls(G.fs.balls);
 world.showCue(false);
 world.goTo('overview', false);
 openMenu();
-window.jpool = { G, S, world }; // for checks from the browser console
+window.jpool = { G, S, world, targetPace }; // for checks from the browser console

@@ -210,7 +210,9 @@ export function play(kind, speed = 1, pan = 0, delay = 0) {
       }
       break;
     case 'pocket': { // a solid ball hitting the leather at the back of the pocket: a slap and a thump, then the roll away
-      const k = Math.max(0.35, v);
+      // Only a firm pot cracks into the back of the pocket: the level rises steeply with the
+      // ball's speed at the pocket, so a ball rolled in is quiet and dull.
+      const k = Math.max(0.06, Math.pow(Math.min(1, speed / 3), 1.4));
       if (playSample('pocket', k, pan, when, 1)) break;
       noise('bandpass', 1300 * vary(), 0.8, 0.012, 0.6 * k, pan, when);
       noise('highpass', 2800, 0.5, 0.004, 0.3 * k, pan, when);

@@ -1,7 +1,7 @@
 {
   "name": "j-pool",
   "private": true,
-  "version": "0.2.9",
+  "version": "0.3.0",
   "type": "module",
   "description": "J Pool: a 3D pool and snooker game for a foldable phone, with 8-ball, 9-ball and snooker against the computer.",
   "scripts": {
@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "build:single": "vite build && node scripts/inline.mjs",
-    "test": "node tests/run.mjs && node tests/layouts.mjs",
+    "test": "node tests/run.mjs && node tests/layouts.mjs && node tests/shotmode.mjs",
     "selfplay": "node tests/selfplay.mjs",
     "tune": "node tests/loop.mjs"
   },

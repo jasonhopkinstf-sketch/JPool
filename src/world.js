@@ -104,10 +104,18 @@ export function createWorld(stage) {
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const g = c.getContext('2d');
+    // a thin target: a fine circle with four ticks pointing in at the contact point
     g.strokeStyle = '#fff';
-    g.lineWidth = 7;
+    g.lineWidth = 3;
     g.beginPath();
-    g.arc(64, 64, 58, 0, Math.PI * 2);
+    g.arc(64, 64, 60, 0, Math.PI * 2);
+    g.stroke();
+    g.lineWidth = 2;
+    g.beginPath();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      g.moveTo(64 + dx * 60, 64 + dy * 60);
+      g.lineTo(64 + dx * 44, 64 + dy * 44);
+    }
     g.stroke();
     return new THREE.CanvasTexture(c);
   })();
@@ -350,6 +358,17 @@ export function createWorld(stage) {
       const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(0.62)).setY(0.17);
       return { target, position };
     },
+    shot() {
+      // down the cue: the eye a little above the cue, half a metre behind the cue ball,
+      // looking along the line of the shot
+      const a = aimInfo.angle;
+      const dx = Math.cos(a);
+      const dz = -Math.sin(a);
+      const cb = new THREE.Vector3(aimInfo.x, d.ballRadius, -aimInfo.y);
+      const target = cb.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(0.55)).setY(d.ballRadius * 0.6);
+      const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(0.5)).setY(0.135);
+      return { target, position };
+    },
     stand() {
       // stand at the rail nearest the cue ball, looking across the table
       const { x, y } = aimInfo;
@@ -399,7 +418,7 @@ export function createWorld(stage) {
   }
   function follow() {
     // keep the cue view or the standing view in step with the aim
-    if (currentView === 'cue') goTo('cue', false);
+    if (currentView === 'cue' || currentView === 'shot') goTo(currentView, false);
   }
 
   // A touch that only taps (to aim) must not end the cue view, so the view only changes
