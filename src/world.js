@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildTable } from './table.js';
 import { buildBallSet, buildCue } from './balls.js';
+import { cueLift, eyeHeight } from './cuelift.js';
 import { buildEnvironmentMaps, buildRoom } from './environment.js';
 
 // Everything on screen: renderer, room, table, balls, cue, aim marks and the camera.
@@ -241,11 +242,40 @@ export function createWorld(stage) {
     cue.cue.visible = on;
     dirty = shadowsDirty = true;
   }
+  // the other balls on the table, in table coordinates
+  function otherBalls(cx, cy) {
+    const out = [];
+    const R = d.ballRadius;
+    for (const [, b] of ballSet.balls) {
+      if (!b.shadow.visible) continue; // off the table or dropping into a pocket
+      const p = b.mesh.position;
+      if (Math.hypot(p.x - cx, -p.z - cy) < R * 0.5) continue; // the cue ball itself
+      out.push({ x: p.x, y: -p.z });
+    }
+    return out;
+  }
   function placeCue(cx, cy, angle, side, height, pull) {
-    tmpV.set(cx, d.ballRadius, -cy);
+    const R = d.ballRadius;
+    // raise the butt over any ball in the way, worked out at rest so the stroke keeps one line
+    const lift = cueLift({ x: cx, y: cy }, angle, side, height, R, otherBalls(cx, cy));
+    tmpV.set(cx, R, -cy);
     dirV.set(Math.cos(angle), 0, -Math.sin(angle));
-    cue.place(tmpV, dirV, side, height, 0.012 + pull, d.ballRadius);
+    cue.place(tmpV, dirV, side, height, 0.012 + pull, R, lift);
     dirty = shadowsDirty = true;
+  }
+  // eye position behind the cue ball for the close-up views: high enough to see over a ball
+  // in between and to stay above a raised cue, and closer in when the cue is steep
+  function eyeBehind(back, base) {
+    const R = d.ballRadius;
+    const cb = { x: aimInfo.x, y: aimInfo.y };
+    const balls = otherBalls(cb.x, cb.y);
+    const lift = cueLift(cb, aimInfo.angle, 0, 0, R, balls);
+    let h = eyeHeight(cb, aimInfo.angle, R, balls, back, base, lift);
+    if (h > 0.45) {
+      back = Math.max(0.2, (back * 0.45) / h);
+      h = eyeHeight(cb, aimInfo.angle, R, balls, back, base, lift);
+    }
+    return { back, h };
   }
   function setMarks(m) {
     clearRibbons();
@@ -355,7 +385,8 @@ export function createWorld(stage) {
       const dz = -Math.sin(a);
       const cb = new THREE.Vector3(aimInfo.x, d.ballRadius, -aimInfo.y);
       const target = cb.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(0.75)).setY(0);
-      const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(0.62)).setY(0.17);
+      const eye = eyeBehind(0.62, 0.17);
+      const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(eye.back)).setY(eye.h);
       return { target, position };
     },
     shot() {
@@ -366,7 +397,8 @@ export function createWorld(stage) {
       const dz = -Math.sin(a);
       const cb = new THREE.Vector3(aimInfo.x, d.ballRadius, -aimInfo.y);
       const target = cb.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(0.55)).setY(d.ballRadius * 0.6);
-      const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(0.5)).setY(0.135);
+      const eye = eyeBehind(0.5, 0.135);
+      const position = cb.clone().add(new THREE.Vector3(-dx, 0, -dz).multiplyScalar(eye.back)).setY(eye.h);
       return { target, position };
     },
     stand() {

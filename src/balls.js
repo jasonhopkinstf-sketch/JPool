@@ -94,20 +94,30 @@ export function buildCue(R) {
     cue.add(m);
     x += len;
   }
-  const lift = THREE.MathUtils.degToRad(3.5); // shown just raised enough to clear the rail
+  const LIFT = THREE.MathUtils.degToRad(3.5); // shown just raised enough to clear the rail
   const back = new THREE.Vector3();
   const X = new THREE.Vector3(1, 0, 0);
   // dir: world unit vector of the shot on the cloth. tip: world point of the tip offset on
   // the ball (side and height in ball radii). gap: distance of the tip behind the ball.
-  const place = (cueBall, dir, side, height, gap, Rb = R) => {
-    back.set(-dir.x * Math.cos(lift), Math.sin(lift), -dir.z * Math.cos(lift));
+  // lift: how far the butt is raised, in radians (3.5 degrees unless a ball is in the way)
+  // The tip offset is measured across the cue, as on a real ball: the cue's line passes
+  // through the point side and height radii from the centre, and the tip sits gap behind
+  // the ball's surface along that line. With the cue raised steeply over another ball this
+  // puts the tip on the upper back of the ball, where a real tip would land.
+  const up = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const place = (cueBall, dir, side, height, gap, Rb = R, lift = LIFT) => {
+    const c = Math.cos(lift);
+    const s = Math.sin(lift);
+    back.set(-dir.x * c, s, -dir.z * c);
+    up.set(dir.x * s, c, dir.z * s);
+    right.set(-dir.z, 0, dir.x);
     cue.quaternion.setFromUnitVectors(X, back);
-    const right = new THREE.Vector3(-dir.z, 0, dir.x);
     cue.position
       .copy(cueBall)
-      .addScaledVector(dir, -Math.sqrt(Math.max(0, 1 - side * side - height * height)) * Rb - gap)
       .addScaledVector(right, side * Rb)
-      .add(new THREE.Vector3(0, height * Rb, 0)); // the tip sits on that point
+      .addScaledVector(up, height * Rb)
+      .addScaledVector(back, Math.sqrt(Math.max(0, 1 - side * side - height * height)) * Rb + gap);
   };
-  return { cue, place };
+  return { cue, place, LIFT };
 }
