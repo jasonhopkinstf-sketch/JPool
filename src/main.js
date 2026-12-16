@@ -3,6 +3,7 @@ import { PRESETS } from './dims.js';
 import { createWorld } from './world.js';
 import { tableGeometry, simulate, strike, paramsFor, cloneBalls } from './physics/engine.js';
 import { practiceFrame, layoutsFor } from './game/layouts.js';
+import { autoShot } from './game/auto.js';
 import { GAMES, newFrame, judge, summarise, legalTargets, placeAllowed, ballOnText, pointsRemaining, spots, isRed, COLOUR_NAME } from './game/rules.js';
 import { planShot, LEVELS } from './game/ai.js';
 import { potAim, positionSearch, describeShot } from './game/position.js';
@@ -156,6 +157,17 @@ async function runPosition(ctx) {
   }
   await wait(30); // let the screen show the "working" line first
   return positionSearch(ctx);
+}
+async function runAuto(ctx) {
+  if (workerOk) {
+    try {
+      return await call('auto', ctx, 30000);
+    } catch {
+      workerOk = false;
+    }
+  }
+  await wait(30);
+  return autoShot(ctx);
 }
 async function runPlan(ctx) {
   if (workerOk) {
@@ -864,9 +876,27 @@ function playback(r, ids) {
         }
       }
     }
+    // End the replay once the balls have visibly stopped. The physics runs on until every
+    // ball has also stopped spinning on the spot, which can be many seconds later and
+    // changes nothing you can see.
+    const last = frames[frames.length - 1];
+    let settle = 0;
+    for (let i = frames.length - 1; i > 0 && !settle; i--) {
+      const f = frames[i];
+      for (let j = 0; j < n; j++) {
+        const o = j * 7;
+        if (!last[o + 6] || !f[o + 6]) continue;
+        if (Math.hypot(f[o] - last[o], f[o + 1] - last[o + 1]) > 0.0004) {
+          settle = (i + 1) * dt;
+          break;
+        }
+      }
+    }
+    let lastDrop = 0;
+    for (const fr of offFrame) if (fr > 0 && fr !== Infinity) lastDrop = Math.max(lastDrop, fr * dt + 0.4);
+    const end = Math.min(r.duration + 0.4, Math.max(settle, lastDrop) + 0.25);
     const q = [0, 0, 0, 1];
     const t0 = performance.now();
-    const end = r.duration + 0.4;
     world.setAnimating(true);
     let finished = false;
     const stop = () => {
@@ -951,7 +981,7 @@ async function afterShot(res) {
     return;
   }
   const hold = S.cameraHold;
-  if (hold < 50 && !userLooked && world.view !== 'stand') {
+  if (hold < 50 && !userLooked && world.view !== 'stand' && world.view !== 'overview') {
     await wait(hold * 1000);
     if (token !== G.token) return;
     if (!userLooked && world.view !== 'overview') world.goTo('overview');
@@ -980,6 +1010,54 @@ $('toMenu').addEventListener('click', () => {
   openMenu();
 });
 
+// ---------- auto shot ----------
+// Plays the pot you are lined up on as if the stroke were perfect: the pocket nearest your
+// aim, your spin, the surest aim the physics finds and a clean pace (or the position-play
+// pace when you have set one). No stroke error is added.
+async function playAuto() {
+  if (G.phase !== 'aim' || !human()) return;
+  const token = G.token;
+  const posSpeed = G.pos && G.pos.target ? G.previewSpeed : null;
+  G.phase = 'thinking';
+  stroke.enable(false);
+  setActions();
+  $('shotline').textContent = 'Lining up the shot…';
+  let res;
+  try {
+    res = (await runAuto({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), aim: G.aim, side: G.tip.side, height: G.tip.height, speed: posSpeed })) || { ok: false, reason: 'error' };
+  } catch (err) {
+    console.error(err);
+    res = { ok: false, reason: 'error' };
+  }
+  if (token !== G.token) return;
+  if (!res.ok) {
+    G.phase = 'aim';
+    stroke.enable(true);
+    setActions();
+    schedulePreview();
+    const name = res.objId != null ? `the ${ballName(res.objId)}` : 'a ball';
+    toast(res.reason === 'error' ? 'Could not work out an auto shot.' : `No clean pot on ${name} from here with this spin. Try another ball or less spin.`, true);
+    return;
+  }
+  hideHint();
+  const c = cueBall();
+  const s = res.shot;
+  const a0 = G.aim;
+  const da = Math.atan2(Math.sin(s.angle - a0), Math.cos(s.angle - a0));
+  await animate(300, (k) => {
+    G.aim = a0 + da * k;
+    world.placeCue(c.x, c.y, G.aim, s.side, s.height, 0.05 * k);
+  });
+  if (token !== G.token) return;
+  const pull = clamp(s.speed / 9.5, 0.08, 1) * MAX_PULL;
+  await animate(450, (k) => world.placeCue(c.x, c.y, s.angle, s.side, s.height, 0.05 + (pull - 0.05) * k));
+  if (token !== G.token) return;
+  G.aim = s.angle;
+  G.previewSpeed = s.speed;
+  toast(`Auto shot: the ${ballName(res.objId)} into the ${res.pocketKind === 'side' ? 'middle' : 'corner'} pocket.`);
+  execShot(s, { pull, auto: true });
+}
+
 // ---------- practice and replay buttons ----------
 function setActions() {
   const box = $('actions');
@@ -993,6 +1071,7 @@ function setActions() {
     b.addEventListener('click', fn);
     box.appendChild(b);
   };
+  add('Auto shot', playAuto);
   add(G.pos ? 'Exit position play' : 'Position play', togglePosition, !!G.pos);
   if (G.last) add('Replay', replay);
   if (isPractice()) {
