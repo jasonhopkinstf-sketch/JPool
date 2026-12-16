@@ -1,7 +1,8 @@
 // Table sounds. Cue strikes and ball-on-ball clicks come from Jason's own recording of real
 // hits (src/sounds, cut from one phone recording on Dec 16, 2026), and the cushion sound
-// from his second recording that day, of a ball hitting the rail (rail1.wav). The
-// pocket, jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips
+// from his second recording that day, of a ball hitting the rail (rail1.wav). The pocket
+// sound comes from his two recordings of a single shot going into a pocket (pocket1.wav,
+// pocket2.wav). The jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips
 // have loaded, or if they cannot be decoded, the synthesised versions play instead.
 import cue1 from './sounds/cue1.wav?inline';
 import cue2 from './sounds/cue2.wav?inline';
@@ -12,13 +13,16 @@ import ball3 from './sounds/ball3.wav?inline';
 import ball4 from './sounds/ball4.wav?inline';
 import ball5 from './sounds/ball5.wav?inline';
 import rail1 from './sounds/rail1.wav?inline';
+import pocket1 from './sounds/pocket1.wav?inline';
+import pocket2 from './sounds/pocket2.wav?inline';
 
 const SAMPLE_URLS = {
   cue: [cue1, cue2, cue3],
   ball: [ball1, ball2, ball3, ball4, ball5],
   cushion: [rail1],
+  pocket: [pocket1, pocket2],
 };
-const samples = { cue: [], ball: [], cushion: [] };
+const samples = { cue: [], ball: [], cushion: [], pocket: [] };
 let loading = false;
 function loadSamples() {
   if (loading || !ctx) return;
@@ -201,6 +205,7 @@ export function play(kind, speed = 1, pan = 0, delay = 0) {
       break;
     case 'pocket': { // a solid ball hitting the leather at the back of the pocket: a slap and a thump, then the roll away
       const k = Math.max(0.35, v);
+      if (playSample('pocket', k, pan, when, 1)) break;
       noise('bandpass', 1300 * vary(), 0.8, 0.012, 0.6 * k, pan, when);
       noise('highpass', 2800, 0.5, 0.004, 0.3 * k, pan, when);
       knock(130 * vary(), 60, 0.16, 0.75 * k, pan, when);
