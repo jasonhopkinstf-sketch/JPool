@@ -2,23 +2,29 @@
 // hits (src/sounds, cut from one phone recording on Dec 16, 2026), and the cushion sound
 // from his second recording that day, of a ball hitting the rail (rail1.wav). The pocket
 // sound comes from his two recordings of a single shot going into a pocket (pocket1.wav,
-// pocket2.wav). The jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips
-// have loaded, or if they cannot be decoded, the synthesised versions play instead.
+// pocket2.wav). Each of those holds the cue strike, then cue ball on object ball, then the
+// pocket, so the strike and the click are cut out as extra takes too (cue4-5, ball6-7).
+// The jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips have
+// loaded, or if they cannot be decoded, the synthesised versions play instead.
 import cue1 from './sounds/cue1.wav?inline';
 import cue2 from './sounds/cue2.wav?inline';
 import cue3 from './sounds/cue3.wav?inline';
+import cue4 from './sounds/cue4.wav?inline';
+import cue5 from './sounds/cue5.wav?inline';
 import ball1 from './sounds/ball1.wav?inline';
 import ball2 from './sounds/ball2.wav?inline';
 import ball3 from './sounds/ball3.wav?inline';
 import ball4 from './sounds/ball4.wav?inline';
 import ball5 from './sounds/ball5.wav?inline';
+import ball6 from './sounds/ball6.wav?inline';
+import ball7 from './sounds/ball7.wav?inline';
 import rail1 from './sounds/rail1.wav?inline';
 import pocket1 from './sounds/pocket1.wav?inline';
 import pocket2 from './sounds/pocket2.wav?inline';
 
 const SAMPLE_URLS = {
-  cue: [cue1, cue2, cue3],
-  ball: [ball1, ball2, ball3, ball4, ball5],
+  cue: [cue1, cue2, cue3, cue4, cue5],
+  ball: [ball1, ball2, ball3, ball4, ball5, ball6, ball7],
   cushion: [rail1],
   pocket: [pocket1, pocket2],
 };
