@@ -571,6 +571,7 @@ const shotMode = createShotMode({
   settings: () => S,
   // Power mode: the cue moves this many times faster than the hand
   power: () => (G.power ? POWER : 1),
+  blocked: () => !!(glance.dir || glance.a),
   // the strike line sits where the shot view shows the back of the white
   lineAt() {
     const c = cueBall();
@@ -708,6 +709,7 @@ function enterShot() {
   setPowerButton();
   hideStrokeCard();
   world.showCue(true);
+  endGlance();
   world.goTo('shot', true);
   const pace = G.fs && G.fs.isBreak ? BREAK_PACE : targetPace();
   shotMode.open(S.aidPower === 'on' || S.aidMarks === 'on' ? pace : null);
@@ -715,6 +717,7 @@ function enterShot() {
 }
 function exitShot(back = true) {
   if (!shotMode.active && !document.body.classList.contains('in-shot')) return;
+  endGlance();
   shotMode.close();
   document.body.classList.remove('in-shot');
   world.setFocusAim(null);
@@ -751,6 +754,54 @@ $('shotPower').addEventListener('click', () => {
   toast(G.power ? 'Power mode: the cue moves faster than your hand, for breaks and hard shots.' : 'Power mode off: normal pace.');
 });
 $('shotHelp').addEventListener('click', () => shotMode.tutorial());
+// ---------- glance ----------
+// Holding Look turns the head that way from the shot view; letting go brings it back down
+// the cue. It turns quickly at first and slows towards the limit, like a real look round.
+const GLANCE_MAX = 1.4; // radians, about 80 degrees
+const GLANCE_SPEED = 1.8; // radians a second at the start of the turn
+const glance = { dir: 0, a: 0, last: 0, raf: 0 };
+function glanceTick(t) {
+  const dt = Math.min(0.05, glance.last ? (t - glance.last) / 1000 : 0.016);
+  glance.last = t;
+  if (glance.dir) {
+    const room = 1 - Math.abs(glance.a) / GLANCE_MAX;
+    const towards = Math.sign(glance.dir) === Math.sign(glance.a) || !glance.a;
+    glance.a += glance.dir * GLANCE_SPEED * dt * (towards ? 0.25 + 0.75 * room : 2);
+    glance.a = Math.max(-GLANCE_MAX, Math.min(GLANCE_MAX, glance.a));
+  } else {
+    glance.a *= Math.exp(-dt * 12);
+    if (Math.abs(glance.a) < 0.004) glance.a = 0;
+  }
+  world.setGlance(glance.a);
+  if (glance.dir || glance.a) glance.raf = requestAnimationFrame(glanceTick);
+  else glance.raf = glance.last = 0;
+}
+function startGlance(dir) {
+  if (!shotMode.active) return;
+  glance.dir = dir;
+  feel('tick');
+  if (!glance.raf) glance.raf = requestAnimationFrame(glanceTick);
+}
+function stopGlance() {
+  glance.dir = 0;
+  if (!glance.raf && glance.a) glance.raf = requestAnimationFrame(glanceTick);
+}
+function endGlance() {
+  if (glance.raf) cancelAnimationFrame(glance.raf);
+  glance.dir = glance.a = glance.last = glance.raf = 0;
+  world.setGlance(0, false);
+}
+for (const [id, dir] of [['glanceL', 1], ['glanceR', -1]]) {
+  const b = $(id);
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    b.setPointerCapture?.(e.pointerId);
+    startGlance(dir);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, stopGlance);
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 $('cueUp').addEventListener('click', enterShot);
 const tipDisc = createTipDisc($('tip'), $('tipDot'), (side, height) => {
   G.tip = { side, height };
