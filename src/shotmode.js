@@ -95,6 +95,13 @@ export function createShotMode(o) {
   lineTag.textContent = 'ball';
   line.appendChild(lineTag);
   el.appendChild(line);
+  // A live graph of cue speed through the stroke: forward above the middle, back below.
+  const graph = document.createElement('canvas');
+  graph.className = 'shot-graph';
+  graph.setAttribute('aria-hidden', 'true');
+  el.appendChild(graph);
+  // Power mode makes the cue move faster than the hand, for breaks and hard shots.
+  const pm = () => (typeof o.power === 'function' ? o.power() : 1);
 
   let active = false;
   let target = null;
@@ -294,6 +301,74 @@ export function createShotMode(o) {
 
   // How the final push went: a pause at the back, straight, and still speeding up (or at
   // least not slowing) as the tip met the ball.
+  // Cue speed (m/s, forward positive) every 16 ms from t0 to t1, as {t, v} with t in ms
+  // relative to t1, from a short fit around each point so jitter in the touch doesn't show.
+  // The cue's position at time t, between the touch samples either side of it (held still
+  // where there are none, so a pause reads as zero speed).
+  function uAt(t) {
+    if (!samples.length) return u;
+    if (t <= samples[0].t) return samples[0].u;
+    for (let i = samples.length - 1; i >= 0; i--) {
+      const a = samples[i];
+      if (a.t <= t) {
+        const b = samples[i + 1];
+        if (!b || b.t <= a.t) return a.u;
+        return a.u + ((b.u - a.u) * (t - a.t)) / (b.t - a.t);
+      }
+    }
+    return samples[0].u;
+  }
+  function speedTrace(t0, t1) {
+    const out = [];
+    const k = pm();
+    const W = 30; // ms each speed is taken over
+    // shown up to the hardest shot the table plays, like the power bar
+    const v = (t) => clamp((-(uAt(t) - uAt(t - W)) / (W / 1000)) * k, -SHOT.MAX, SHOT.MAX);
+    for (let t = Math.max(t0, samples.length ? samples[0].t : t1); t < t1 - 0.5; t += 16) out.push({ t: Math.round(t - t1), v: v(t) });
+    out.push({ t: 0, v: v(t1) });
+    return out;
+  }
+  function drawGraph(t) {
+    const w = graph.clientWidth || 260;
+    const h = graph.clientHeight || 90;
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    if (graph.width !== Math.round(w * dpr)) graph.width = Math.round(w * dpr);
+    if (graph.height !== Math.round(h * dpr)) graph.height = Math.round(h * dpr);
+    const g = graph.getContext && graph.getContext('2d');
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const span = 1500;
+    const pts = speedTrace(t - span, t);
+    const top = Math.max(2, target ? target * 1.4 : 0, ...pts.map((p) => Math.abs(p.v)));
+    const mid = h * 0.62;
+    const yOf = (v) => mid - (v / top) * (v >= 0 ? mid - 4 : h - mid - 4);
+    g.strokeStyle = 'rgba(255,255,255,0.25)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(0, mid);
+    g.lineTo(w, mid);
+    g.stroke();
+    if (target) {
+      g.strokeStyle = 'rgba(255,214,102,0.8)';
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      g.moveTo(0, yOf(target));
+      g.lineTo(w, yOf(target));
+      g.stroke();
+      g.setLineDash([]);
+    }
+    g.strokeStyle = '#7fe0a8';
+    g.lineWidth = 2;
+    g.beginPath();
+    pts.forEach((p, i) => {
+      const x = w * (1 + p.t / span);
+      if (i) g.lineTo(x, yOf(p.v));
+      else g.moveTo(x, yOf(p.v));
+    });
+    g.stroke();
+  }
+
   function strokeQuality(tc, lb) {
     const push = samples.filter((s) => s.t >= lb.t && s.t <= tc);
     let through = true;
@@ -318,7 +393,7 @@ export function createShotMode(o) {
     // Power: the hand's speed through the last part of the final push. The window never
     // reaches back past the start of that push, so a short fast push is not averaged with
     // the moment the hand turned round.
-    const raw = clamp(speedAt(samples, tc, clamp(tc - lb.t, 12, SHOT.WINDOW)), 0, SHOT.MAX * 1.1);
+    const raw = clamp(speedAt(samples, tc, clamp(tc - lb.t, 12, SHOT.WINDOW)) * pm(), 0, SHOT.MAX * 1.1);
     const pushPx = Math.max(20, (lb.u - 0) / gain());
     const drift = clamp((samples[samples.length - 1].x - lb.x) / pushPx, -0.6, 0.6);
     const { through } = strokeQuality(tc, lb);
@@ -337,6 +412,9 @@ export function createShotMode(o) {
       straight,
       through,
       good,
+      power: pm() > 1,
+      trace: speedTrace(lb.t - 250, tc),
+      backAt: lb.t - tc,
     };
     feel('strike', clamp(raw / SHOT.MAX, 0, 1), good);
     stepDone('through');
@@ -456,7 +534,7 @@ export function createShotMode(o) {
     }
 
     // live speed while coming forward
-    const live = dir < 0 ? Math.max(0, speedAt(samples, t, 50)) : 0;
+    const live = dir < 0 ? Math.max(0, speedAt(samples, t, 50)) * pm() : 0;
     if (live > peak) peak = live;
     drawMeter(live);
 
@@ -466,6 +544,7 @@ export function createShotMode(o) {
       feel('slide');
     }
     setU(nu);
+    drawGraph(t);
   });
 
   const lift = (e) => {

@@ -68,3 +68,18 @@ export function createFeel(enabled) {
 }
 
 export const nativeHaptics = () => native;
+
+// The phone's Back gesture. In the phone app the plugin passes it here instead of closing
+// the app; the game steps back one level and calls leaveApp() only from the start menu.
+export function onBack(fn) {
+  if (!native) return false;
+  try {
+    JH.addListener('back', () => fn());
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function leaveApp() {
+  if (native) JH.leave().catch(() => {});
+}
