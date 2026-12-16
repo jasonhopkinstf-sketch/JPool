@@ -541,6 +541,8 @@ function targetPace() {
   if (!G.inGame || !G.fs) return null;
   if (G.pos && G.pos.target) return G.previewSpeed;
   if (G.pos && G.pos.autoSpeed && G.pos.objId != null) return G.pos.autoSpeed;
+  const planned = onPlan();
+  if (planned) return planned.shot.speed;
   const c = cueBall();
   if (!c) return null;
   const id = firstOnLine(G.fs.balls, G.d.ballRadius, G.aim);
@@ -690,6 +692,7 @@ canvas.addEventListener('pointerup', (e) => {
     const c = cueBall();
     world.setHandRing([c.x, c.y], true);
     setAim(G.aim);
+    lineUpPlan();
     return;
   }
   if (!tapStart) return;
@@ -914,12 +917,64 @@ function ensureCueOnTable() {
   }
 }
 
+// ---------- the turn's planned shot ----------
+// Each turn starts lined up on the shot Auto shot would play: its line, spin and pace. The
+// plan is worked out away from the drawing; until it arrives the cue points at the nearest
+// ball. If you have already started aiming, it leaves the cue alone but still keeps the plan
+// so Auto shot can play it at once.
+let planSeq = 0;
+G.plan = null;
+async function lineUpPlan() {
+  const seq = ++planSeq;
+  const token = G.token;
+  const fs = G.fs;
+  const c = cueBall();
+  const cx = c.x;
+  const cy = c.y;
+  const aim0 = G.aim;
+  const tip0 = { ...G.tip };
+  G.plan = null;
+  const p = runRoute({ fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt() });
+  G.planning = { fs, cx, cy, p };
+  let res;
+  try {
+    res = await p;
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  if (seq !== planSeq || token !== G.token || G.fs !== fs || G.phase !== 'aim' || !human()) return;
+  const c2 = cueBall();
+  if (!res || !res.ok || c2.x !== cx || c2.y !== cy) return;
+  G.plan = { fs, cx, cy, res };
+  if (G.pos || shotMode.active || G.pull || G.aim !== aim0 || G.tip.side !== tip0.side || G.tip.height !== tip0.height) return;
+  G.tip = { side: res.shot.side, height: res.shot.height };
+  tipDisc.set(res.shot.side, res.shot.height);
+  G.previewSpeed = res.shot.speed;
+  setAim(res.shot.angle);
+  toast(autoLine(res).replace('Auto shot:', 'Lined up:'));
+}
+// The plan, if it still fits the table and the white has not moved.
+function planFor() {
+  const c = cueBall();
+  const p = G.plan;
+  return p && p.fs === G.fs && c && p.cx === c.x && p.cy === c.y ? p.res : null;
+}
+// The plan, if the cue is still lined up on it with its spin.
+function onPlan() {
+  const r = planFor();
+  if (!r) return null;
+  const da = Math.abs(Math.atan2(Math.sin(r.shot.angle - G.aim), Math.cos(r.shot.angle - G.aim)));
+  return da < 0.002 && G.tip.side === r.shot.side && G.tip.height === r.shot.height ? r : null;
+}
+
 function humanTurn() {
   G.phase = 'aim';
   G.pull = 0;
   const t = nearestTarget();
   if (t) aimAtBall(t);
   else setAim(0);
+  lineUpPlan();
   world.showCue(true);
   stroke.enable(true);
   showHint();
@@ -1280,7 +1335,15 @@ async function playAuto() {
   $('shotline').textContent = planned ? 'Planning the route…' : 'Lining up the shot…';
   let res;
   try {
-    res = planned
+    // Use the turn's plan: ready, or still being worked out for this same table.
+    let ready = planned && !G.pos ? planFor() : null;
+    const c0 = cueBall();
+    const w = G.planning;
+    if (planned && !G.pos && !ready && w && w.fs === G.fs && w.cx === c0.x && w.cy === c0.y) ready = await w.p.catch(() => null);
+    if (ready && !ready.ok) ready = null;
+    res = ready
+      ? ready
+      : planned
       ? await runRoute({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), objId: G.pos && G.pos.quick ? G.pos.objId : undefined })
       : await runAuto({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), aim: G.aim, side: G.tip.side, height: G.tip.height, speed: posSpeed });
     res = res || { ok: false, reason: 'error' };
