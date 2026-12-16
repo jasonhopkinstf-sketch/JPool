@@ -145,7 +145,15 @@ body.cue-mode .strokebox { height: auto; }
 body.in-shot .controls, body.in-shot .views, body.in-shot .corner { display: none !important; }
 .shotmode { position: fixed; inset: 0; z-index: 4; touch-action: none; user-select: none; -webkit-user-select: none; }
 .shotmode[hidden] { display: none; }
-.shot-back { position: absolute; top: calc(10px + var(--safe-t, 0px)); left: 10px; z-index: 1; }
+.shot-back { position: absolute; top: calc(10px + var(--safe-t, 0px)); left: 10px; z-index: 1; font-size: 16px; padding: 10px 16px; }
+.shot-help { position: absolute; top: calc(10px + var(--safe-t, 0px)); right: 10px; z-index: 1; }
+.shot-skip { position: absolute; bottom: calc(70px + var(--safe-b, 0px)); left: 50%; transform: translateX(-50%); z-index: 1; }
+.shot-skip[hidden] { display: none; }
+.shot-line { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed rgba(255,255,255,0.55); pointer-events: none; transition: border-color 0.15s; }
+.shot-line[hidden] { display: none; }
+.shot-line span { position: absolute; right: 14px; top: -18px; font-size: 11px; color: rgba(255,255,255,0.7); text-shadow: 0 1px 3px #000; }
+.shot-line.set { border-top-color: rgba(255,214,102,0.95); }
+.shotmode .shot-hint.tut { font-size: 15px; color: #fff; background: rgba(0,0,0,0.55); border-radius: 12px; padding: 10px 14px; bottom: calc(120px + var(--safe-b, 0px)); opacity: 1; }
 .shot-hint { position: absolute; left: 60px; right: 60px; bottom: calc(12px + var(--safe-b)); margin: 0; text-align: center; font-size: 12px; line-height: 1.35; color: rgba(255,255,255,0.7); text-shadow: 0 1px 3px #000; pointer-events: none; transition: opacity 0.3s; }
 .shotmode.held .shot-hint { opacity: 0.15; }
 .shot-meter { position: absolute; left: 14px; top: 64px; bottom: calc(70px + var(--safe-b)); width: 14px; border-radius: 7px; background: rgba(255,255,255,0.1); pointer-events: none; }

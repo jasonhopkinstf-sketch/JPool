@@ -3,6 +3,7 @@ import { simulate, strike, cloneBalls } from './physics/engine.js';
 import { planShot } from './game/ai.js';
 import { positionSearch } from './game/position.js';
 import { autoShot } from './game/auto.js';
+import { planRun } from './game/run.js';
 
 self.onmessage = async (e) => {
   const { id, type, payload } = e.data;
@@ -19,6 +20,8 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ok: true, result: positionSearch(payload) });
     } else if (type === 'auto') {
       self.postMessage({ id, ok: true, result: autoShot(payload) });
+    } else if (type === 'run') {
+      self.postMessage({ id, ok: true, result: planRun(payload) });
     } else if (type === 'plan') {
       const result = await planShot(payload);
       self.postMessage({ id, ok: true, result });

@@ -65,19 +65,44 @@ export function assistPower(speed, target) {
   return { speed: target * (1 + rel * 0.3), inBand: true };
 }
 
+// The tutorial's steps, in order. Each moves on when the player does it.
+export const TUTORIAL = [
+  { id: 'down', text: 'Put a finger on the lower half of the screen. The dashed line that appears is the cue ball: the gap between your finger and the line is the gap between the tip and the ball.' },
+  { id: 'feather', text: 'Feather: slide down and back up a few times, stopping short of the line. You feel a tick at the back of each stroke and as the tip comes close to the ball.' },
+  { id: 'pause', text: 'Draw back and hold still for a moment, until you feel a click. That is the pause at the back: you are set.' },
+  { id: 'through', text: 'Now push up through the line in one smooth movement, speeding up as you go. A clean, sharp knock means a good stroke. Lift your finger any time to stop.' },
+];
+const TUT_KEY = 'jpool.shotTutorial';
+const PAUSE_MS = 140; // held this still at the back counts as a pause
+const NEAR = 0.015; // metres: a feather this close to the ball gets a tick
+
 export function createShotMode(o) {
-  const { el, meter, buzz, settings } = o;
+  const { el, meter, settings } = o;
+  const feel = o.feel || ((name) => o.buzz?.(name === 'strike' ? 40 : 12));
   const band = meter.querySelector('.m-band');
   const tgt = meter.querySelector('.m-target');
   const fill = meter.querySelector('.m-fill');
   const marks = meter.querySelector('.m-marks');
   const read = meter.querySelector('.m-read');
+  const hint = o.hint || el.querySelector('.shot-hint');
+  const hintText = hint ? hint.innerHTML : '';
+  const skipBtn = o.skip || el.querySelector('.shot-skip');
+  // the strike line: where the finger has to go up through to strike
+  const line = document.createElement('div');
+  line.className = 'shot-line';
+  line.hidden = true;
+  const lineTag = document.createElement('span');
+  lineTag.textContent = 'ball';
+  line.appendChild(lineTag);
+  el.appendChild(line);
+
   let active = false;
   let target = null;
   let u = SHOT.GAP; // cue position: metres behind the ball
   let touch = null; // {id, y0, u0}
+  let lineY = null; // screen y of the strike line, once placed
   let samples = [];
-  let turns = []; // {t, u, x, kind}
+  let turns = []; // {t, u, x, kind, paused}
   let dir = 0; // +1 going back, -1 going forward
   let ext = null;
   let lastTickU = u;
@@ -88,10 +113,67 @@ export function createShotMode(o) {
   let feathers = [];
   let focusSent = false;
   let startU = SHOT.GAP;
+  let still = { u, t: 0, fired: false };
+  let setAt = null; // the pause at the back, until the next back turn takes it
+  let nearSent = false;
+  let tut = -1; // tutorial step, -1 when off
 
   const H = () => el.clientHeight || window.innerHeight || 800;
   const gain = () => SHOT.BACK / (SHOT.SWING * H()); // metres of cue per pixel of hand
   const pct = (v) => `${clamp(v / SHOT.MAX, 0, 1) * 100}%`;
+
+  function drawLine() {
+    if (lineY == null) {
+      line.hidden = true;
+      return;
+    }
+    line.hidden = false;
+    line.style.top = `${lineY}px`;
+  }
+  function anchor(y, u0) {
+    touch = { ...touch, y0: y, u0 };
+    lineY = y - u0 / gain();
+    drawLine();
+  }
+
+  function tutorialDone() {
+    try {
+      return localStorage.getItem(TUT_KEY) === 'done';
+    } catch {
+      return false;
+    }
+  }
+  function showTut() {
+    if (!hint) return;
+    if (tut < 0) {
+      hint.innerHTML = hintText;
+      hint.classList.remove('tut');
+      if (skipBtn) skipBtn.hidden = true;
+      return;
+    }
+    hint.textContent = `${tut + 1} of ${TUTORIAL.length}. ${TUTORIAL[tut].text}`;
+    hint.classList.add('tut');
+    if (skipBtn) skipBtn.hidden = false;
+  }
+  function stepDone(id) {
+    if (tut < 0 || TUTORIAL[tut].id !== id) return;
+    tut++;
+    if (tut >= TUTORIAL.length) endTutorial();
+    else showTut();
+  }
+  function endTutorial() {
+    tut = -1;
+    try {
+      localStorage.setItem(TUT_KEY, 'done');
+    } catch {
+      /* shown again next time */
+    }
+    showTut();
+  }
+  skipBtn?.addEventListener('click', (e) => {
+    e?.stopPropagation?.();
+    endTutorial();
+  });
 
   function drawMeter(live) {
     const aids = settings().aidMarks === 'on';
@@ -124,17 +206,20 @@ export function createShotMode(o) {
   }
 
   function steadyTo(k, state = '') {
+    const was = steady;
     steady = clamp(k, 0, 1);
     if (steady >= 1 && !focusSent) {
       focusSent = true;
-      buzz([30, 40, 30]);
+      feel('focus');
     }
     if (steady < 1) focusSent = false;
+    if (state === 'lost' && was >= 1) feel('lost');
     o.onSteady?.(steady, steady >= 1 ? 'focus' : state);
   }
 
   function reset() {
     touch = null;
+    lineY = null;
     samples = [];
     turns = [];
     dir = 0;
@@ -143,9 +228,14 @@ export function createShotMode(o) {
     peak = 0;
     feathers = [];
     focusSent = false;
+    setAt = null;
+    nearSent = false;
     setU(SHOT.GAP);
     startU = u;
     lastTickU = u;
+    still = { u, t: now(), fired: false };
+    line.classList.remove('set');
+    drawLine();
     steadyTo(0);
     drawMeter(0);
   }
@@ -153,6 +243,10 @@ export function createShotMode(o) {
   // A completed back turn: one practice stroke. Even length and a straight line close
   // the target; an uneven or crooked one opens it again.
   function onBackTurn(turn) {
+    turn.paused = !!(setAt && Math.abs(setAt.u - turn.u) < 0.012);
+    setAt = null;
+    nearSent = false;
+    feel('back');
     const fwd = turns.filter((x) => x.kind === 'fwd');
     const start = fwd.length ? fwd[fwd.length - 1] : null;
     // the first draw from rest only sets up the stance: it earns nothing and sets no length
@@ -173,21 +267,46 @@ export function createShotMode(o) {
       feathers.push(peak);
       if (feathers.length > 6) feathers.shift();
       o.onFeather?.(peak);
+      if (feathers.length >= 2) stepDone('feather');
     }
     peak = 0;
+    line.classList.remove('set');
     drawMeter(0);
+  }
+
+  // How the final push went: a pause at the back, straight, and still speeding up (or at
+  // least not slowing) as the tip met the ball.
+  function strokeQuality(tc, lb) {
+    const push = samples.filter((s) => s.t >= lb.t && s.t <= tc);
+    let through = true;
+    if (push.length >= 4) {
+      const vs = [];
+      for (let i = 1; i < push.length; i++) {
+        const dt = (push[i].t - push[i - 1].t) / 1000;
+        if (dt > 0) vs.push((push[i - 1].u - push[i].u) / dt);
+      }
+      const top = Math.max(...vs);
+      const end = vs.slice(-Math.max(1, Math.floor(vs.length * 0.3)));
+      const endAvg = end.reduce((a, b) => a + b, 0) / end.length;
+      through = endAvg >= top * 0.8;
+    }
+    return { through };
   }
 
   function strike(tc) {
     // straightness of the final push: sideways drift per unit of push
     const backs = turns.filter((x) => x.kind === 'back');
-    const lb = backs.length ? backs[backs.length - 1] : { t: samples[0].t, u: Math.max(...samples.map((s) => s.u)), x: samples[0].x };
+    const lb = backs.length ? backs[backs.length - 1] : { t: samples[0].t, u: Math.max(...samples.map((s) => s.u)), x: samples[0].x, paused: false };
     // Power: the hand's speed through the last part of the final push. The window never
     // reaches back past the start of that push, so a short fast push is not averaged with
     // the moment the hand turned round.
     const raw = clamp(speedAt(samples, tc, clamp(tc - lb.t, 12, SHOT.WINDOW)), 0, SHOT.MAX * 1.1);
     const pushPx = Math.max(20, (lb.u - 0) / gain());
     const drift = clamp((samples[samples.length - 1].x - lb.x) / pushPx, -0.6, 0.6);
+    const { through } = strokeQuality(tc, lb);
+    const paused = !!lb.paused;
+    const straight = Math.abs(drift) < 0.15;
+    const good = paused && straight && through;
     const out = {
       raw,
       speed: Math.min(SHOT.MAX, raw),
@@ -196,8 +315,13 @@ export function createShotMode(o) {
       focus: steady >= 1,
       feathers: backs.length,
       pull: Math.max(0.03, lb.u),
+      paused,
+      straight,
+      through,
+      good,
     };
-    buzz(Math.round(22 + 45 * clamp(raw / SHOT.MAX, 0, 1)));
+    feel('strike', clamp(raw / SHOT.MAX, 0, 1), good);
+    stepDone('through');
     o.onStrike?.(out);
   }
 
@@ -205,13 +329,22 @@ export function createShotMode(o) {
     if (!active || touch) return;
     if (e.target.closest('button')) return;
     e.preventDefault();
-    el.setPointerCapture(e.pointerId);
-    touch = { id: e.pointerId, y0: e.clientY, u0: u };
+    el.setPointerCapture?.(e.pointerId);
+    const y = e.clientY;
+    // The first touch puts the line just above the finger, the tip resting a little behind
+    // the ball. After that the line stays put and the finger's gap to it sets the cue.
+    let u0 = lineY == null ? u : clamp((y - lineY) * gain(), 0.004, SHOT.BACK);
+    touch = { id: e.pointerId, y0: y, u0 };
+    anchor(y, u0);
+    if (Math.abs(u0 - u) > 1e-6) setU(u0);
+    if (dir === 0) startU = u0;
     const t = now();
     samples.push({ t, u, x: e.clientX });
     lastMoveT = t;
-    buzz(12); // the hand is on the cue
+    still = { u, t, fired: false };
+    feel('touch');
     el.classList.add('held');
+    stepDone('down');
   });
 
   el.addEventListener('pointermove', (e) => {
@@ -228,6 +361,12 @@ export function createShotMode(o) {
       const lb = turns.filter((x) => x.kind === 'back').pop();
       const v = speedAt(samples, tc, lb ? clamp(tc - lb.t, 12, SHOT.WINDOW) : SHOT.WINDOW);
       if (v >= SHOT.MIN_STRIKE) {
+        // the push that struck is a back turn of its own if the hand never turned visibly
+        if (dir >= 0 && ext && ext.u > 0.02) {
+          const turn = { ...ext, kind: 'back' };
+          turns.push(turn);
+          turn.paused = !!(setAt && Math.abs(setAt.u - turn.u) < 0.012);
+        }
         setU(0);
         active = false;
         touch = null;
@@ -236,12 +375,12 @@ export function createShotMode(o) {
         return;
       }
       // too slow to strike: the tip comes to rest against the ball
-      touch = { id: touch.id, y0: e.clientY, u0: 0 };
+      anchor(e.clientY, 0);
       nu = 0;
     }
     if (nu < 0) {
       // the tip cannot pass through the ball without striking it
-      touch = { id: touch.id, y0: e.clientY, u0: 0 };
+      anchor(e.clientY, 0);
       nu = 0;
     }
     samples.push({ t, u: nu, x: e.clientX });
@@ -272,15 +411,30 @@ export function createShotMode(o) {
     }
     if (turns.length > 40) turns.splice(0, 10);
 
+    // a feather's tip coming close to the ball
+    if (dir < 0 && !nearSent && prev && prev.u > NEAR && nu <= NEAR) {
+      nearSent = true;
+      feel('near');
+    }
+
+    // holding still: the pause at the back is timed on a clock below
+    if (Math.abs(nu - still.u) > 0.003) {
+      still = { u: nu, t, fired: false };
+      if (setAt && Math.abs(nu - setAt.u) > 0.012 && dir > 0) {
+        setAt = null;
+        line.classList.remove('set');
+      }
+    }
+
     // live speed while coming forward
     const live = dir < 0 ? Math.max(0, speedAt(samples, t, 50)) : 0;
     if (live > peak) peak = live;
     drawMeter(live);
 
     // the feel of the cue sliding through the bridge
-    if (Math.abs(nu - lastTickU) > 0.04) {
+    if (Math.abs(nu - lastTickU) > 0.03) {
       lastTickU = nu;
-      buzz(12);
+      feel('slide');
     }
     setU(nu);
   });
@@ -294,6 +448,20 @@ export function createShotMode(o) {
   el.addEventListener('pointerup', lift);
   el.addEventListener('pointercancel', lift);
 
+  // The pause at the back: drawn back and held still for a moment gives a click, and the
+  // stroke that follows counts as paused.
+  function checkPause(t = now()) {
+    if (!active || !touch || still.fired) return;
+    if (dir === 1 && still.u > 0.03 && t - still.t >= PAUSE_MS) {
+      still.fired = true;
+      setAt = { u: still.u, t: still.t };
+      line.classList.add('set');
+      feel('set');
+      stepDone('pause');
+    }
+  }
+  setInterval(() => checkPause(), 30);
+
   // A hand left still loses focus slowly, as in a real stance held too long.
   setInterval(() => {
     if (!active || steady <= 0) return;
@@ -306,6 +474,8 @@ export function createShotMode(o) {
       active = true;
       reset();
       el.hidden = false;
+      tut = tutorialDone() ? -1 : 0;
+      showTut();
     },
     close() {
       active = false;
@@ -317,8 +487,16 @@ export function createShotMode(o) {
       target = t || null;
       drawMeter(0);
     },
+    tutorial() {
+      tut = 0;
+      showTut();
+    },
     get active() {
       return active;
     },
+    get tutorialStep() {
+      return tut < 0 ? null : TUTORIAL[tut].id;
+    },
+    checkPause,
   };
 }

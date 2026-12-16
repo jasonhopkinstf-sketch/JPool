@@ -1,0 +1,16 @@
+{
+  "name": "jpool-haptics",
+  "version": "0.1.0",
+  "private": true,
+  "description": "J Pool's own sharp haptics on Android: the phone's click and tick effects at a set strength, which the web's navigator.vibrate cannot do.",
+  "main": "index.js",
+  "type": "module",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=9.0.0"
+  }
+}
