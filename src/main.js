@@ -11,7 +11,7 @@ import { potAim, positionSearch, describeShot } from './game/position.js';
 import { createStroke, createTipDisc, createAimWheel, applyErrors, MAX_PULL } from './stroke.js';
 import * as sound from './sound.js';
 import { createShotMode, assistPower } from './shotmode.js';
-import { createFeel } from './haptics.js';
+import { createFeel, onBack, leaveApp } from './haptics.js';
 import SimWorker from './sim.worker.js?worker&inline';
 import { version as VERSION } from '../package.json';
 import { checkForUpdate } from './update.js';
@@ -233,6 +233,11 @@ function startGame(kind, opp, keepScore = false) {
   G.pots = 0;
   G.shots = 0;
   G.last = null;
+  G.undoPt = null;
+  G.undone = false;
+  G.power = false;
+  G.powerSet = false;
+  hideStrokeCard();
   G.pos = null;
   G.lastMark = null;
   G.inGame = true;
@@ -528,7 +533,7 @@ const errCfg = () => (S.aidAim === 'on' ? { ...S, forgiveness: 'learner' } : S);
 function helpStroke(st) {
   let out = { ...st };
   if (S.aidAim === 'on') out.drift = (st.drift || 0) * 0.5;
-  if (S.aidPower === 'on') {
+  if (S.aidPower === 'on' && !st.power) {
     const t = targetPace();
     if (t) out.speed = assistPower(st.speed, t).speed;
   }
@@ -564,6 +569,8 @@ const shotMode = createShotMode({
   skip: $('shotSkip'),
   feel,
   settings: () => S,
+  // Power mode: the cue moves this many times faster than the hand
+  power: () => (G.power ? POWER : 1),
   // the strike line sits where the shot view shows the back of the white
   lineAt() {
     const c = cueBall();
@@ -593,6 +600,7 @@ const shotMode = createShotMode({
     G.previewSpeed = clamp(helped.speed, 0.6, 6);
     world.setFocusAim(null);
     exitShot(false);
+    showStrokeCard(st);
     if (miscue) toast('Miscue', true);
     else toast(strokeNote(st));
     execShot(shot, { pull: st.pull, focus: st.focus, struck: true, cx: c.x, cy: c.y });
@@ -609,15 +617,100 @@ function strokeNote(st) {
   return `Stroke: ${miss.join(', ')}`;
 }
 
+// ---------- the last stroke's speed, as a graph ----------
+// After a stroke from the shot view: cue speed from the back of the final push to the ball,
+// with the fastest point and the speed at the ball marked, and how much it fell away.
+function strokeSummary(st) {
+  const tr = (st.trace || []).filter((p) => p.t >= (st.backAt || -400));
+  if (tr.length < 2) return null;
+  const at = tr[tr.length - 1].v;
+  let top = tr[0];
+  for (const p of tr) if (p.v > top.v) top = p;
+  const drop = top.v > 0.05 ? Math.max(0, (top.v - at) / top.v) : 0;
+  return { tr, at, top, drop };
+}
+function showStrokeCard(st) {
+  const m = strokeSummary(st);
+  if (!m) return;
+  const pct = Math.round(m.drop * 100);
+  const msBefore = Math.round(-m.top.t);
+  $('strokeText').textContent =
+    pct >= 5
+      ? `Fastest ${m.top.v.toFixed(1)} m/s, ${msBefore} ms before the ball. At the ball ${m.at.toFixed(1)} m/s: ${pct}% slower.`
+      : `Still speeding up at the ball: ${m.at.toFixed(1)} m/s.${st.power ? ' Power mode.' : ''}`;
+  $('strokeCard').hidden = false;
+  drawStrokeCard(m);
+}
+function hideStrokeCard() {
+  $('strokeCard').hidden = true;
+}
+$('strokeCard').addEventListener('click', hideStrokeCard);
+function drawStrokeCard(m) {
+  const cv = $('strokeCanvas');
+  const w = cv.clientWidth || 240;
+  const h = cv.clientHeight || 84;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  const g = cv.getContext && cv.getContext('2d');
+  if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const t0 = m.tr[0].t;
+  const span = Math.max(60, -t0);
+  const top = Math.max(0.5, m.top.v * 1.15);
+  const xOf = (t) => 6 + ((t - t0) / span) * (w - 12);
+  const yOf = (v) => h - 6 - (Math.max(0, v) / top) * (h - 14);
+  // the ball, at the right
+  g.strokeStyle = 'rgba(255,255,255,0.35)';
+  g.setLineDash([3, 3]);
+  g.beginPath();
+  g.moveTo(xOf(0), 2);
+  g.lineTo(xOf(0), h);
+  g.stroke();
+  g.setLineDash([]);
+  g.strokeStyle = '#7fe0a8';
+  g.lineWidth = 2;
+  g.beginPath();
+  m.tr.forEach((p, i) => (i ? g.lineTo(xOf(p.t), yOf(p.v)) : g.moveTo(xOf(p.t), yOf(p.v))));
+  g.stroke();
+  // the fastest point and the speed at the ball
+  const dot = (t, v, c) => {
+    g.fillStyle = c;
+    g.beginPath();
+    g.arc(xOf(t), yOf(v), 4, 0, Math.PI * 2);
+    g.fill();
+  };
+  if (m.drop >= 0.05) {
+    g.strokeStyle = 'rgba(232,100,60,0.8)';
+    g.beginPath();
+    g.moveTo(xOf(m.top.t), yOf(m.top.v));
+    g.lineTo(xOf(0), yOf(m.top.v));
+    g.lineTo(xOf(0), yOf(m.at));
+    g.stroke();
+    dot(m.top.t, m.top.v, '#ffd666');
+  }
+  dot(0, m.at, m.drop >= 0.05 ? '#e8643c' : '#7fe0a8');
+}
+
 function enterShot() {
   if (G.phase !== 'aim' || !human() || shotMode.active) return;
   sound.unlockAudio();
   hideHint();
   shotView = world.view;
+  placeToggle(); // measured while Cue up is still on screen
   document.body.classList.add('in-shot');
+  // the break wants a hard hit, so power mode comes on for it
+  if (!G.powerSet) {
+    G.power = !!(G.fs && G.fs.isBreak);
+    if (G.power) toast('Power mode is on for the break. Tap Power to turn it off.');
+  }
+  setPowerButton();
+  hideStrokeCard();
   world.showCue(true);
   world.goTo('shot', true);
-  shotMode.open(S.aidPower === 'on' || S.aidMarks === 'on' ? targetPace() : null);
+  const pace = G.fs && G.fs.isBreak ? BREAK_PACE : targetPace();
+  shotMode.open(S.aidPower === 'on' || S.aidMarks === 'on' ? pace : null);
   if (S.aidMarks === 'on' && G.contact) world.setFocusAim(G.contact, 0, '');
 }
 function exitShot(back = true) {
@@ -632,6 +725,31 @@ function exitShot(back = true) {
   }
 }
 $('shotBack').addEventListener('click', () => exitShot(true));
+// The Aim button sits exactly where Cue up was, so the one spot switches between them.
+function placeToggle() {
+  const b = $('shotBack');
+  const r = $('cueUp').getBoundingClientRect ? $('cueUp').getBoundingClientRect() : null;
+  if (r && r.width > 0 && r.height > 0) {
+    Object.assign(b.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${Math.max(72, r.height)}px`, right: 'auto', bottom: 'auto' });
+  } else {
+    Object.assign(b.style, { left: 'auto', top: 'auto', width: '140px', height: '72px', right: '14px', bottom: 'calc(14px + var(--safe-b, 0px))' });
+  }
+}
+// ---------- power mode ----------
+const POWER = 2.5; // the cue moves this many times faster than the hand
+const BREAK_PACE = 7; // m/s: a firm break, the target shown on the power bar
+G.power = false;
+G.powerSet = false; // set once you choose, so the break no longer turns it on for you
+function setPowerButton() {
+  $('shotPower').setAttribute('aria-pressed', String(!!G.power));
+  $('shotPower').textContent = G.power ? 'Power on' : 'Power';
+}
+$('shotPower').addEventListener('click', () => {
+  G.power = !G.power;
+  G.powerSet = true;
+  setPowerButton();
+  toast(G.power ? 'Power mode: the cue moves faster than your hand, for breaks and hard shots.' : 'Power mode off: normal pace.');
+});
 $('shotHelp').addEventListener('click', () => shotMode.tutorial());
 $('cueUp').addEventListener('click', enterShot);
 const tipDisc = createTipDisc($('tip'), $('tipDot'), (side, height) => {
@@ -1033,12 +1151,13 @@ async function computerTurn() {
   const da = Math.atan2(Math.sin(plan.shot.angle - a0), Math.cos(plan.shot.angle - a0));
   world.showCue(true);
   await animate(650, (k) => {
+    if (token !== G.token) return; // undone while lining up
     G.aim = a0 + da * k;
     world.placeCue(c.x, c.y, G.aim, plan.shot.side, plan.shot.height, 0.05 * k);
   });
   if (token !== G.token) return;
   const pull = clamp(plan.shot.speed / 9.5, 0.08, 1) * MAX_PULL;
-  await animate(550, (k) => world.placeCue(c.x, c.y, plan.shot.angle, plan.shot.side, plan.shot.height, 0.05 + (pull - 0.05) * k));
+  await animate(550, (k) => token === G.token && world.placeCue(c.x, c.y, plan.shot.angle, plan.shot.side, plan.shot.height, 0.05 + (pull - 0.05) * k));
   await wait(250);
   if (token !== G.token) return;
   G.aim = plan.shot.angle;
@@ -1135,6 +1254,11 @@ async function execShotInner(shot, info, token) {
   const counted = potted && !res.foul ? potted : 0;
   G.pots += counted;
   G.last = { pre, r, shot, counted, potted };
+  // the point Undo goes back to: before your own last shot
+  if (G.players[pre.turn] && G.players[pre.turn].human) {
+    G.undoPt = { pre, shot, shots: G.shots - 1, pots: G.pots - counted };
+    G.undone = false;
+  }
   G.phase = 'playing';
   userLooked = false;
   setTimeout(() => world.showCue(false), 380);
@@ -1143,7 +1267,6 @@ async function execShotInner(shot, info, token) {
   G.fs = next;
   world.setBalls(G.fs.balls);
   G.lastMark = mark;
-  G.undone = false;
   afterShot(res);
 }
 
@@ -1406,7 +1529,6 @@ async function playAuto() {
 function setActions() {
   const box = $('actions');
   box.textContent = '';
-  if (G.phase !== 'aim' || !human()) return;
   const add = (label, fn, on = false) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1415,6 +1537,8 @@ function setActions() {
     b.addEventListener('click', fn);
     box.appendChild(b);
   };
+  if (G.phase === 'thinking' && canUndo()) add('Undo my shot', undoShot, true);
+  if (G.phase !== 'aim' || !human()) return;
   if (canUndo()) add('Undo shot', undoShot, true);
   add('Auto shot', playAuto);
   if (S.tapBall !== 'pot' || (G.pos && !G.pos.quick)) add(G.pos && !G.pos.quick ? 'Exit position play' : 'Position play', togglePosition, !!(G.pos && !G.pos.quick));
@@ -1451,20 +1575,25 @@ function setActions() {
 // Undo: put the table back as it was before your last shot, with the same aim and spin,
 // so an accidental shot costs nothing. In practice always; in a game only while it is
 // still the same player's turn, or against a friend on this phone.
+// Against the computer it takes back its reply too: press Undo while it lines up, or when
+// your turn comes round again.
 function canUndo() {
-  if (!G.last || G.undone || G.phase !== 'aim' || !human()) return false;
-  if (isPractice()) return true;
-  const vsFriend = G.players.every((p) => p.human);
-  return vsFriend || G.last.pre.turn === G.fs.turn;
+  const u = G.undoPt;
+  if (!u || G.undone) return false;
+  const vsComputer = G.players.some((p) => !p.human);
+  if (G.phase === 'thinking') return vsComputer;
+  return G.phase === 'aim' && human();
 }
 function undoShot() {
   if (!canUndo()) return;
-  const { pre, shot } = G.last;
+  const { pre, shot, shots, pots } = G.undoPt;
+  G.token++; // stops the computer's turn if it is lining up
   G.fs = { ...pre, balls: cloneBalls(pre.balls) };
   G.undone = true;
   G.lastMark = null;
-  G.shots = Math.max(0, G.shots - 1);
-  G.pots = Math.max(0, G.pots - (G.last.counted || 0));
+  G.shots = shots;
+  G.pots = pots;
+  $('sub').textContent = '';
   world.setTargetRing(null);
   world.setBalls(G.fs.balls);
   nextTurn();
@@ -1599,6 +1728,42 @@ $('settingsDone').addEventListener('click', () => ($('settings').hidden = true))
 $('helpBtn').addEventListener('click', () => ($('help').hidden = false));
 $('helpDone').addEventListener('click', () => ($('help').hidden = true));
 
+// ---------- the phone's Back gesture: one level back, never straight out of the app ----------
+// Shot view → aiming; a settings or help page → the menu; the game → the start menu; the
+// start menu → back to the game if one is going, else a second Back closes the app.
+let backArmed = 0;
+function goBack() {
+  if (shotMode.active || document.body.classList.contains('in-shot')) {
+    exitShot(true);
+    return 'aim';
+  }
+  if (!$('help').hidden) {
+    $('help').hidden = true;
+    return 'help';
+  }
+  if (!$('settings').hidden) {
+    $('settings').hidden = true;
+    return 'settings';
+  }
+  if (!$('over').hidden) {
+    $('over').hidden = true;
+    openMenu();
+    return 'menu';
+  }
+  if ($('menu').hidden) {
+    openMenu();
+    return 'menu';
+  }
+  if (performance.now() - backArmed < 2500) {
+    leaveApp();
+    return 'leave';
+  }
+  backArmed = performance.now();
+  toast('Swipe back again to close J Pool.');
+  return 'armed';
+}
+onBack(goBack);
+
 function renderSettings() {
   for (const g of document.querySelectorAll('[data-set]')) {
     const key = g.dataset.set;
@@ -1647,6 +1812,7 @@ window.addEventListener('unhandledrejection', (e) => toast(`Something went wrong
 
 // ---------- version, shown small in the corner ----------
 $('ver').textContent = `v${VERSION}`;
+$('menuVer').textContent = `Version ${VERSION}`;
 checkForUpdate();
 
 // ---------- start: a racked table behind the menu ----------
@@ -1658,4 +1824,4 @@ world.setBalls(G.fs.balls);
 world.showCue(false);
 world.goTo('overview', false);
 openMenu();
-window.jpool = { G, S, world, targetPace, shotMode }; // for checks from the browser console
+window.jpool = { G, S, world, targetPace, shotMode, goBack, undoShot, canUndo }; // for checks from the browser console

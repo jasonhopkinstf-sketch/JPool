@@ -5,6 +5,7 @@ import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -22,6 +23,10 @@ import org.json.JSONObject;
  * cue's travel a light tick.
  *
  * play({ steps: [{ p: "click" | "tick" | "lowtick" | "thud", s: 0..1, d: delay ms }] })
+ *
+ * It also passes the phone's Back gesture to the game as a "back" event, so Back steps out
+ * one level (shot view to aiming, game to the start menu) instead of closing the app. The
+ * game calls leave() when Back should close it.
  */
 @CapacitorPlugin(name = "JHaptics")
 public class JHapticsPlugin extends Plugin {
@@ -30,6 +35,23 @@ public class JHapticsPlugin extends Plugin {
 
     @Override
     public void load() {
+        getActivity()
+            .getOnBackPressedDispatcher()
+            .addCallback(
+                getActivity(),
+                new OnBackPressedCallback(true) {
+                    @Override
+                    public void handleOnBackPressed() {
+                        if (hasListeners("back")) {
+                            notifyListeners("back", new JSObject(), true);
+                        } else {
+                            setEnabled(false);
+                            getActivity().getOnBackPressedDispatcher().onBackPressed();
+                            setEnabled(true);
+                        }
+                    }
+                }
+            );
         Context c = getContext();
         if (Build.VERSION.SDK_INT >= 31) {
             VibratorManager vm = (VibratorManager) c.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -37,6 +59,12 @@ public class JHapticsPlugin extends Plugin {
         } else {
             vib = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
         }
+    }
+
+    @PluginMethod
+    public void leave(PluginCall call) {
+        call.resolve();
+        getActivity().runOnUiThread(() -> getActivity().finish());
     }
 
     @PluginMethod
