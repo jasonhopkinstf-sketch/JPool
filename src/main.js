@@ -27,6 +27,8 @@ const DEFAULTS = {
   // Training wheels, all on to start: the down-the-cue stroke, power help toward a clean
   // pace, a steadier aim, and the target marks (power band and the closing ring).
   strokeMode: 'cue', aidPower: 'on', aidAim: 'on', aidMarks: 'on',
+  // Tapping a ball picks its best pocket and lines up a clean pot ('pot'), or just aims at it.
+  tapBall: 'pot',
 };
 const KEY = 'jpool.settings.v1';
 let S = { ...DEFAULTS };
@@ -217,6 +219,8 @@ function startGame(kind, opp, keepScore = false) {
   G.pots = 0;
   G.shots = 0;
   G.last = null;
+  G.pos = null;
+  G.lastMark = null;
   G.inGame = true;
   world.setTable(G.d, G.fs.balls.map((b) => b.id), isSnooker());
   world.setBalls(G.fs.balls);
@@ -522,6 +526,7 @@ function helpStroke(st) {
 function targetPace() {
   if (!G.inGame || !G.fs) return null;
   if (G.pos && G.pos.target) return G.previewSpeed;
+  if (G.pos && G.pos.autoSpeed && G.pos.objId != null) return G.pos.autoSpeed;
   const c = cueBall();
   if (!c) return null;
   const id = firstOnLine(G.fs.balls, G.d.ballRadius, G.aim);
@@ -664,15 +669,21 @@ canvas.addEventListener('pointerup', (e) => {
   const quick = performance.now() - tapStart.t < 350;
   tapStart = null;
   if (moved > 8 || !quick || G.phase !== 'aim' || !human()) return;
-  if (G.pos) {
+  if (G.pos && !G.pos.quick) {
     positionTap(e);
     return;
   }
   const id = world.pickBall(e.clientX, e.clientY);
   if (id === 0) return;
   if (id != null) {
-    aimAtBall(G.fs.balls.find((b) => b.id === id));
     buzz(4);
+    if (S.tapBall === 'pot') pickPot(id);
+    else aimAtBall(G.fs.balls.find((b) => b.id === id));
+    return;
+  }
+  // with a pot picked, a tap on the cloth is where the white should go
+  if (G.pos && G.pos.quick && G.pos.objId != null) {
+    whiteTarget(e);
     return;
   }
   const p = world.pickCloth(e.clientX, e.clientY, G.d.ballRadius);
@@ -681,6 +692,98 @@ canvas.addEventListener('pointerup', (e) => {
     setAim(Math.atan2(p[1] - c.y, p[0] - c.x));
   }
 });
+
+// ---------- tap a ball to pot it ----------
+// Tap a ball and the game picks its best pocket and lines up a clean pot as Auto shot would.
+// Then tap where you'd like the white to go, and it sets the spin and pace and takes you
+// down the cue; or tap Cue up to play the plain pot.
+async function pickPot(id) {
+  const b = G.fs.balls.find((x) => x.id === id);
+  if (!legalTargets(G.fs).includes(id)) {
+    aimAtBall(b);
+    toast(`The ${ballName(id)} isn't a ball you can hit first.`, true);
+    return;
+  }
+  const pa = potAim(G.fs.balls, G.geom, id);
+  if (!pa) {
+    aimAtBall(b);
+    toast(`There's no pocket the ${ballName(id)} can go in from here.`, true);
+    return;
+  }
+  const token = G.token;
+  const ask = { objId: id };
+  G.pos = { quick: true, objId: id, target: null, angle: pa.angle, autoSpeed: null };
+  world.setTargetRing(null);
+  $('gTarget').hidden = true;
+  G.tip = { side: 0, height: 0 };
+  tipDisc.set(0, 0);
+  setAim(pa.angle);
+  $('shotline').textContent = 'Lining up the pot…';
+  let res = null;
+  try {
+    res = await runAuto({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), aim: pa.angle, side: 0, height: 0, speed: null });
+  } catch (err) {
+    console.error(err);
+  }
+  if (token !== G.token || G.phase !== 'aim' || !G.pos || G.pos.objId !== ask.objId) return;
+  if (res && res.ok && res.objId === id) {
+    G.pos.angle = res.shot.angle;
+    G.pos.autoSpeed = res.shot.speed;
+    G.previewSpeed = res.shot.speed;
+    setAim(res.shot.angle);
+  } else {
+    G.pos.autoSpeed = null;
+    schedulePreview();
+  }
+  const where = (res && res.ok && res.objId === id ? res.pocketKind : G.geom.pockets[pa.pocket].kind) === 'side' ? 'middle' : 'corner';
+  toast(`The ${ballName(id)} into the ${where} pocket. Tap where you want the white to go, or Cue up to play it now.`);
+  world.goTo('top');
+  setActions();
+}
+
+async function whiteTarget(e) {
+  const p = world.pickCloth(e.clientX, e.clientY, G.d.ballRadius);
+  if (!p) return;
+  const pos = G.pos;
+  pos.target = p;
+  world.setTargetRing(p);
+  const token = G.token;
+  $('shotline').textContent = 'Working out the spin and pace…';
+  let res;
+  try {
+    res = await runPosition({ balls: G.fs.balls, geom: G.geom, P: G.P, objId: pos.objId, angle: pos.angle, target: p });
+  } catch (err) {
+    console.error(err);
+    toast('Could not work that shot out.', true);
+    return;
+  }
+  if (token !== G.token || G.pos !== pos || pos.target !== p || G.phase !== 'aim') return;
+  const s = res.shot;
+  G.tip = { side: s.side, height: s.height };
+  tipDisc.set(s.side, s.height);
+  G.previewSpeed = s.speed;
+  setAim(s.angle);
+  const how = describeShot(s, isSnooker());
+  const note = !res.potted ? ' The pot is doubtful with that.' : res.inOff ? ' Careful: the white may go in-off.' : '';
+  toast(`${how[0].toUpperCase()}${how.slice(1)}.${note}`);
+  if (S.strokeMode === 'cue') {
+    await wait(350);
+    if (token === G.token && G.pos === pos && G.phase === 'aim') enterShot();
+  } else {
+    const g = $('gTarget');
+    g.style.bottom = `${clamp(s.speed / 0.7 / 9.5, 0, 1) * 100}%`;
+    g.hidden = false;
+  }
+}
+
+// How close the white finished to where you asked for it.
+function scoreWhite(mark) {
+  const c = cueBall();
+  if (!c || !c.on) return 'The white went in, so no position score.';
+  const cm = Math.round(Math.hypot(c.x - mark[0], c.y - mark[1]) * 100);
+  const grade = cm <= 10 ? 'Spot on' : cm <= 25 ? 'Good position' : cm <= 50 ? 'Close enough' : 'Well off';
+  return `${grade}: the white finished ${cm} cm from your mark.`;
+}
 
 // ---------- position play ----------
 // Pick the ball to pot, tap where the white should finish, and the game works out the
@@ -910,7 +1013,10 @@ async function execShot(shot, info) {
 }
 
 async function execShotInner(shot, info, token) {
+  const mark = G.pos && G.pos.target ? G.pos.target : null;
+  if (G.pos && G.pos.quick) G.pos = null;
   clearPositionShot();
+  if (mark) world.setTargetRing(mark);
   G.phase = 'shooting';
   stroke.enable(false);
   world.setMarks(null);
@@ -936,8 +1042,9 @@ async function execShotInner(shot, info, token) {
   const { next, res } = judge(pre, sum, r.balls, G.d, rulesOpt());
   G.shots++;
   const potted = sum.potted.filter((id) => id !== 0).length;
-  if (potted && !res.foul) G.pots += potted;
-  G.last = { pre, r, shot };
+  const counted = potted && !res.foul ? potted : 0;
+  G.pots += counted;
+  G.last = { pre, r, shot, counted };
   G.phase = 'playing';
   userLooked = false;
   setTimeout(() => world.showCue(false), 380);
@@ -945,6 +1052,8 @@ async function execShotInner(shot, info, token) {
   if (token !== G.token) return;
   G.fs = next;
   world.setBalls(G.fs.balls);
+  G.lastMark = mark;
+  G.undone = false;
   afterShot(res);
 }
 
@@ -1071,7 +1180,13 @@ function playback(r, ids) {
 async function afterShot(res) {
   const token = G.token;
   renderScore();
-  if (res.message) toast(res.message, res.foul);
+  if (G.lastMark) {
+    const line = scoreWhite(G.lastMark);
+    toast(res.message ? `${line} ${res.message}` : line, res.foul);
+    setTimeout(() => {
+      if (token === G.token && !(G.pos && G.pos.target)) world.setTargetRing(null);
+    }, 2500);
+  } else if (res.message) toast(res.message, res.foul);
   if (res.frameOver) {
     G.frames[res.winner]++;
     renderScore();
@@ -1171,19 +1286,16 @@ function setActions() {
     b.addEventListener('click', fn);
     box.appendChild(b);
   };
+  if (canUndo()) add('Undo shot', undoShot, true);
   add('Auto shot', playAuto);
-  add(G.pos ? 'Exit position play' : 'Position play', togglePosition, !!G.pos);
+  if (S.tapBall !== 'pot' || (G.pos && !G.pos.quick)) add(G.pos && !G.pos.quick ? 'Exit position play' : 'Position play', togglePosition, !!(G.pos && !G.pos.quick));
+  if (G.pos && G.pos.quick) add('Clear pick', () => {
+    G.pos = null;
+    clearPositionShot();
+    setActions();
+  });
   if (G.last) add('Replay', replay);
   if (isPractice()) {
-    if (G.last) {
-      add('Again', () => {
-        const keep = G.aim;
-        G.fs = { ...G.last.pre, balls: cloneBalls(G.last.pre.balls) };
-        world.setBalls(G.fs.balls);
-        nextTurn();
-        setAim(keep);
-      });
-    }
     const list = layoutsFor(G.kind);
     const cur = list.find((l) => l.id === currentLayout());
     add(cur.id === 'spread' ? 'New spread' : cur.id === 'rack' ? 'Re-rack' : 'Reset', () => startGame(G.kind, S.opp));
@@ -1205,6 +1317,32 @@ function setActions() {
       box.appendChild(row);
     }
   }
+}
+
+// Undo: put the table back as it was before your last shot, with the same aim and spin,
+// so an accidental shot costs nothing. In practice always; in a game only while it is
+// still the same player's turn, or against a friend on this phone.
+function canUndo() {
+  if (!G.last || G.undone || G.phase !== 'aim' || !human()) return false;
+  if (isPractice()) return true;
+  const vsFriend = G.players.every((p) => p.human);
+  return vsFriend || G.last.pre.turn === G.fs.turn;
+}
+function undoShot() {
+  if (!canUndo()) return;
+  const { pre, shot } = G.last;
+  G.fs = { ...pre, balls: cloneBalls(pre.balls) };
+  G.undone = true;
+  G.lastMark = null;
+  G.shots = Math.max(0, G.shots - 1);
+  G.pots = Math.max(0, G.pots - (G.last.counted || 0));
+  world.setTargetRing(null);
+  world.setBalls(G.fs.balls);
+  nextTurn();
+  G.tip = { side: shot.side, height: shot.height };
+  tipDisc.set(shot.side, shot.height);
+  setAim(shot.angle);
+  toast('Shot undone. The balls are back where they were, with the same aim.');
 }
 
 async function replay() {
