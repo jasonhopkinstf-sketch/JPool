@@ -4,12 +4,14 @@ import { createWorld } from './world.js';
 import { tableGeometry, simulate, strike, paramsFor, cloneBalls } from './physics/engine.js';
 import { practiceFrame, layoutsFor } from './game/layouts.js';
 import { autoShot, firstOnLine, cleanPace } from './game/auto.js';
+import { planRun } from './game/run.js';
 import { GAMES, newFrame, judge, summarise, legalTargets, placeAllowed, ballOnText, pointsRemaining, spots, isRed, COLOUR_NAME } from './game/rules.js';
 import { planShot, LEVELS, potCandidates } from './game/ai.js';
 import { potAim, positionSearch, describeShot } from './game/position.js';
 import { createStroke, createTipDisc, createAimWheel, applyErrors, MAX_PULL } from './stroke.js';
 import * as sound from './sound.js';
 import { createShotMode, assistPower } from './shotmode.js';
+import { createFeel } from './haptics.js';
 import SimWorker from './sim.worker.js?worker&inline';
 import { version as VERSION } from '../package.json';
 import { checkForUpdate } from './update.js';
@@ -45,6 +47,7 @@ const save = () => {
   }
 };
 
+const feel = createFeel(() => S.haptics === 'on');
 function buzz(p) {
   if (S.haptics !== 'on' || !navigator.vibrate) return false;
   try {
@@ -174,6 +177,17 @@ async function runAuto(ctx) {
   }
   await wait(30);
   return autoShot(ctx);
+}
+async function runRoute(ctx) {
+  if (workerOk) {
+    try {
+      return await call('run', ctx, 30000);
+    } catch {
+      workerOk = false;
+    }
+  }
+  await wait(30);
+  return planRun(ctx);
 }
 async function runPlan(ctx) {
   if (workerOk) {
@@ -544,7 +558,9 @@ let shotView = null;
 const shotMode = createShotMode({
   el: $('shotMode'),
   meter: $('shotMeter'),
-  buzz,
+  hint: $('shotHint'),
+  skip: $('shotSkip'),
+  feel,
   settings: () => S,
   onCue(u) {
     if (!G.inGame) return;
@@ -569,9 +585,20 @@ const shotMode = createShotMode({
     world.setFocusAim(null);
     exitShot(false);
     if (miscue) toast('Miscue', true);
+    else toast(strokeNote(st));
     execShot(shot, { pull: st.pull, focus: st.focus, struck: true, cx: c.x, cy: c.y });
   },
 });
+
+// One line on how the stroke went, so the feel in the hand has words to go with it.
+function strokeNote(st) {
+  if (st.good) return 'Smooth stroke: paused, straight and through the ball';
+  const miss = [];
+  if (!st.paused) miss.push('no pause at the back');
+  if (!st.straight) miss.push('the push drifted sideways');
+  if (!st.through) miss.push('slowing down into the ball');
+  return `Stroke: ${miss.join(', ')}`;
+}
 
 function enterShot() {
   if (G.phase !== 'aim' || !human() || shotMode.active) return;
@@ -596,6 +623,7 @@ function exitShot(back = true) {
   }
 }
 $('shotBack').addEventListener('click', () => exitShot(true));
+$('shotHelp').addEventListener('click', () => shotMode.tutorial());
 $('cueUp').addEventListener('click', enterShot);
 const tipDisc = createTipDisc($('tip'), $('tipDot'), (side, height) => {
   G.tip = { side, height };
@@ -1229,6 +1257,16 @@ $('toMenu').addEventListener('click', () => {
 // Plays the pot you are lined up on as if the stroke were perfect: the pocket nearest your
 // aim, your spin, the surest aim the physics finds and a clean pace (or the position-play
 // pace when you have set one). No stroke error is added.
+// "Auto shot: the 3 into the corner, then the 5, 1 and 7."
+function autoLine(res) {
+  const where = res.pocketKind === 'side' ? 'middle' : 'corner';
+  let line = `Auto shot: the ${ballName(res.objId)} into the ${where}`;
+  const next = (res.route || []).map((id) => ballName(id));
+  if (next.length === 1) line += `, then the ${next[0]}`;
+  else if (next.length > 1) line += `, then the ${next.slice(0, -1).join(', ')} and ${next[next.length - 1]}`;
+  return `${line}.`;
+}
+
 async function playAuto() {
   if (G.phase !== 'aim' || !human()) return;
   const token = G.token;
@@ -1236,10 +1274,16 @@ async function playAuto() {
   G.phase = 'thinking';
   stroke.enable(false);
   setActions();
-  $('shotline').textContent = 'Lining up the shot…';
+  // With a white target set, play the pot you lined up with that spin and pace. Otherwise
+  // plan the run: the picked ball if there is one, else whichever pot leaves the best route.
+  const planned = !(G.pos && G.pos.target);
+  $('shotline').textContent = planned ? 'Planning the route…' : 'Lining up the shot…';
   let res;
   try {
-    res = (await runAuto({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), aim: G.aim, side: G.tip.side, height: G.tip.height, speed: posSpeed })) || { ok: false, reason: 'error' };
+    res = planned
+      ? await runRoute({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), objId: G.pos && G.pos.quick ? G.pos.objId : undefined })
+      : await runAuto({ fs: G.fs, geom: G.geom, P: G.P, d: G.d, rulesOpt: rulesOpt(), aim: G.aim, side: G.tip.side, height: G.tip.height, speed: posSpeed });
+    res = res || { ok: false, reason: 'error' };
   } catch (err) {
     console.error(err);
     res = { ok: false, reason: 'error' };
@@ -1251,12 +1295,14 @@ async function playAuto() {
     setActions();
     schedulePreview();
     const name = res.objId != null ? `the ${ballName(res.objId)}` : 'a ball';
-    toast(res.reason === 'error' ? 'Could not work out an auto shot.' : `No clean pot on ${name} from here with this spin. Try another ball or less spin.`, true);
+    toast(res.reason === 'error' ? 'Could not work out an auto shot.' : planned ? (res.objId != null && G.pos && G.pos.quick ? `No clean pot on ${name} from here.` : 'No clean pot from here. This one needs a safety or a kick, which Auto shot does not play yet.') : `No clean pot on ${name} from here with this spin. Try another ball or less spin.`, true);
     return;
   }
   hideHint();
   const c = cueBall();
   const s = res.shot;
+  G.tip = { side: s.side, height: s.height };
+  tipDisc.set(s.side, s.height);
   const a0 = G.aim;
   const da = Math.atan2(Math.sin(s.angle - a0), Math.cos(s.angle - a0));
   await animate(300, (k) => {
@@ -1269,7 +1315,7 @@ async function playAuto() {
   if (token !== G.token) return;
   G.aim = s.angle;
   G.previewSpeed = s.speed;
-  toast(`Auto shot: the ${ballName(res.objId)} into the ${res.pocketKind === 'side' ? 'middle' : 'corner'} pocket.`);
+  toast(autoLine(res));
   execShot(s, { pull, auto: true });
 }
 
@@ -1529,4 +1575,4 @@ world.setBalls(G.fs.balls);
 world.showCue(false);
 world.goTo('overview', false);
 openMenu();
-window.jpool = { G, S, world, targetPace }; // for checks from the browser console
+window.jpool = { G, S, world, targetPace, shotMode }; // for checks from the browser console

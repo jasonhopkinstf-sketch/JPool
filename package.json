@@ -9,12 +9,13 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "build:single": "vite build && node scripts/inline.mjs",
-    "test": "node tests/run.mjs && node tests/layouts.mjs && node tests/shotmode.mjs && node tests/cuelift.mjs",
+    "test": "node tests/run.mjs && node tests/layouts.mjs && node tests/shotmode.mjs && node tests/cuelift.mjs && node tests/route.mjs",
     "selfplay": "node tests/selfplay.mjs",
     "tune": "node tests/loop.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^9.2.0",
+    "jpool-haptics": "file:plugins/jpool-haptics",
     "three": "^0.170.0"
   },
   "devDependencies": {
