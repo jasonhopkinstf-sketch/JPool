@@ -136,3 +136,21 @@ body.aim-right .aimrow { align-self: flex-end; }
 .ver { position: fixed; z-index: 5; left: calc(8px + env(safe-area-inset-left, 0px)); bottom: calc(2px + env(safe-area-inset-bottom, 0px)); font-size: 10px; color: var(--muted); opacity: 0.7; pointer-events: none; }
 .actions .layouts { flex-basis: 100%; display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; padding: 5px; border-radius: 12px; background: var(--glass); border: 1px solid var(--line); }
 .actions .layouts button { min-height: 38px; padding: 0 12px; }
+
+/* down the cue: the Cue up button stands in for the pad, and shot mode covers the screen */
+.cueup { display: none; }
+body.cue-mode .pad, body.cue-mode .gauge { display: none; }
+body.cue-mode .cueup { display: block; align-self: flex-end; width: var(--pad-w); min-height: 64px; border-radius: 18px; font-size: 17px; font-weight: 600; background: var(--accent); color: #1a1408; border: none; }
+body.cue-mode .strokebox { height: auto; }
+body.in-shot .controls, body.in-shot .views, body.in-shot .corner { display: none !important; }
+.shotmode { position: fixed; inset: 0; z-index: 4; touch-action: none; user-select: none; -webkit-user-select: none; }
+.shotmode[hidden] { display: none; }
+.shot-back { position: absolute; top: calc(10px + var(--safe-t, 0px)); left: 10px; z-index: 1; }
+.shot-hint { position: absolute; left: 60px; right: 60px; bottom: calc(12px + var(--safe-b)); margin: 0; text-align: center; font-size: 12px; line-height: 1.35; color: rgba(255,255,255,0.7); text-shadow: 0 1px 3px #000; pointer-events: none; transition: opacity 0.3s; }
+.shotmode.held .shot-hint { opacity: 0.15; }
+.shot-meter { position: absolute; left: 14px; top: 64px; bottom: calc(70px + var(--safe-b)); width: 14px; border-radius: 7px; background: rgba(255,255,255,0.1); pointer-events: none; }
+.shot-meter .m-band { position: absolute; left: -3px; right: -3px; border-radius: 4px; background: rgba(127, 224, 138, 0.28); }
+.shot-meter .m-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; border-radius: 7px; background: var(--accent); opacity: 0.85; }
+.shot-meter .m-target { position: absolute; left: -7px; right: -7px; height: 2px; background: var(--good); box-shadow: 0 0 6px rgba(127, 224, 138, 0.8); }
+.shot-meter .m-mark { position: absolute; left: -4px; right: -4px; height: 2px; background: #fff; }
+.shot-meter .m-read { position: absolute; left: 22px; bottom: 0; white-space: nowrap; font-size: 12px; color: rgba(255,255,255,0.8); text-shadow: 0 1px 3px #000; }

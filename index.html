@@ -53,7 +53,20 @@
         <div class="pad-hint" id="padHint" hidden><b>↓</b> Pull down<br><b>↑</b> Push up past the line to strike<br><span>Ease up and pause for less power. Lift off to cancel.</span></div>
         <span class="pad-label">Pull back · push to strike</span>
       </div>
+      <button type="button" class="cueup" id="cueUp" aria-label="Get down on the shot: the view goes behind the cue ball and the screen becomes your cue arm">Cue up</button>
     </div>
+  </div>
+
+  <div class="shotmode" id="shotMode" hidden>
+    <button type="button" class="shot-back" id="shotBack">Back</button>
+    <div class="shot-meter" id="shotMeter" aria-hidden="true">
+      <div class="m-band" hidden></div>
+      <div class="m-fill"></div>
+      <div class="m-marks"></div>
+      <div class="m-target" hidden></div>
+      <div class="m-read"></div>
+    </div>
+    <p class="shot-hint">Rub up and down anywhere like a trackpad: down draws the cue back, up brings it through.<br>Feather a few even strokes, then go through the ball. Power is your hand speed when the tip meets the ball.</p>
   </div>
 
   <div class="sheet" id="menu">
@@ -86,6 +99,14 @@
   <div class="sheet" id="settings" hidden>
     <div class="sheet-card">
       <h2>Settings</h2>
+      <div class="set"><span>Stroke</span><div class="choice small" data-set="strokeMode">
+        <button type="button" data-v="cue">Down the cue</button><button type="button" data-v="pad">Thumb pad</button></div></div>
+      <div class="set"><span>Power help</span><div class="choice small" data-set="aidPower">
+        <button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div></div>
+      <div class="set"><span>Aim help</span><div class="choice small" data-set="aidAim">
+        <button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div></div>
+      <div class="set"><span>Target marks</span><div class="choice small" data-set="aidMarks">
+        <button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div></div>
       <div class="set"><span>Forgiveness</span><div class="choice small" data-set="forgiveness">
         <button type="button" data-v="learner">Learner</button><button type="button" data-v="club">Club</button><button type="button" data-v="real">Real</button></div></div>
       <div class="set"><span>Focus pause</span><div class="choice small" data-set="focusWindow">
@@ -119,7 +140,8 @@
       <ol class="help">
         <li><b>Aim:</b> tap the ball you want to hit, then turn the aim wheel to cut it. Fine slows the wheel down.</li>
         <li><b>Spin:</b> drag the dot on the small cue ball, in the corner opposite the stroke pad. Double-tap it to centre. The red edge is where miscues happen.</li>
-        <li><b>Stroke:</b> put your thumb on the pad. Pull down to draw the cue back, then push up past the line just above where your thumb started: the ball is struck as your thumb crosses it. A quick flick that lifts off on the way up also strikes. How far back sets how hard you can hit; how fast you push sets how much of that you use.</li><li><b>Less power:</b> ease your thumb back up and pause for a moment. The power drops to where your thumb rests.</li><li><b>Where the white goes:</b> the faint white line and ring show where the cue ball will finish with the current spin and power. The ring turns red if the white would go in-off or run into another ball, where the guess stops.</li>
+        <li><b>Down the cue:</b> aim first, then tap Cue up. The view drops in behind the white, as if you were down on the shot. Rub a finger up and down anywhere on the screen like a trackpad: down draws the cue back, up brings it forward, and the cue moves with your hand. You feel a light tick as the cue slides, and a firm tick when the tip meets the ball. The shot's power is your hand speed at that moment, so keep your hand moving through. A slow touch just rests the tip on the ball. Back takes you out without playing.</li><li><b>Target marks:</b> the bar on the left shows the pace for a clean pot as a line in a shaded band, and each practice stroke leaves a mark so you can see how close you came. Even, straight practice strokes close the thin target on the object ball; when it turns green you feel a double tick and the shot is steadier. The band is wide for normal pace and narrower for hard shots.</li><li><b>Training aids:</b> Power help, Aim help and Target marks are on to start. Turn them off in Settings as you get the feel. Stroke in Settings switches back to the thumb pad.</li>
+        <li><b>Stroke (thumb pad):</b> put your thumb on the pad. Pull down to draw the cue back, then push up past the line just above where your thumb started: the ball is struck as your thumb crosses it. A quick flick that lifts off on the way up also strikes. How far back sets how hard you can hit; how fast you push sets how much of that you use.</li><li><b>Less power:</b> ease your thumb back up and pause for a moment. The power drops to where your thumb rests.</li><li><b>Where the white goes:</b> the faint white line and ring show where the cue ball will finish with the current spin and power. The ring turns red if the white would go in-off or run into another ball, where the guess stops.</li>
         <li><b>Auto shot:</b> line up on a ball and tap Auto shot. It plays the pot as if you struck it perfectly: the pocket nearest your aim, your spin, the surest line and a clean pace. After Position play it uses that pace instead.</li><li><b>Practice layouts:</b> in practice, tap Layout to choose Spread (balls spread out with room around each, no break), a drill (Line, Ladder, L, Rail, or Line-up and Colours in snooker) or Break for a full rack. New spread or Reset sets it up again.</li><li><b>Left or right:</b> in Settings, put the stroke pad and the aim wheel on whichever side suits you, together or one each side.</li><li><b>Aim circle:</b> while you hold the cue back, a dot marks where the white will hit the object ball and a circle closes in on it. When it turns green, a quick flick forward takes the shot.</li><li><b>Practice strokes:</b> feather back and forth a few times, evenly and straight. Even strokes make the shot more accurate.</li>
         <li><b>Focus:</b> hold still for a moment and you feel a click: you're focused, and the shot is steadier. Hold too long and it goes.</li>
         <li><b>Position play:</b> press Position play, tap the ball to pot, then tap where you want the white to finish. The game picks the pocket, sets the aim and the spin, and puts a blue mark on the power bar. Draw back to the mark and push smoothly.</li><li><b>Cancel:</b> lift your thumb off slowly, or slide it off the side of the pad.</li>

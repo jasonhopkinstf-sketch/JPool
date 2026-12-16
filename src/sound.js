@@ -1,25 +1,34 @@
-// Table sounds. Cue strikes, ball-on-ball clicks and cushion knocks come from Jason's own
-// recording of real hits (src/sounds, cut from one phone recording on Dec 16, 2026); the
-// pocket, jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips
-// have loaded, or if they cannot be decoded, the synthesised versions play instead.
+// Table sounds. Cue strikes and ball-on-ball clicks come from Jason's own recording of real
+// hits (src/sounds, cut from one phone recording on Dec 16, 2026), and the cushion sound
+// from his second recording that day, of a ball hitting the rail (rail1.wav). The pocket
+// sound comes from his two recordings of a single shot going into a pocket (pocket1.wav,
+// pocket2.wav). Each of those holds the cue strike, then cue ball on object ball, then the
+// pocket, so the strike and the click are cut out as extra takes too (cue4-5, ball6-7).
+// The jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips have
+// loaded, or if they cannot be decoded, the synthesised versions play instead.
 import cue1 from './sounds/cue1.wav?inline';
 import cue2 from './sounds/cue2.wav?inline';
 import cue3 from './sounds/cue3.wav?inline';
+import cue4 from './sounds/cue4.wav?inline';
+import cue5 from './sounds/cue5.wav?inline';
 import ball1 from './sounds/ball1.wav?inline';
 import ball2 from './sounds/ball2.wav?inline';
 import ball3 from './sounds/ball3.wav?inline';
 import ball4 from './sounds/ball4.wav?inline';
 import ball5 from './sounds/ball5.wav?inline';
-import knock1 from './sounds/knock1.wav?inline';
-import knock2 from './sounds/knock2.wav?inline';
-import knock3 from './sounds/knock3.wav?inline';
+import ball6 from './sounds/ball6.wav?inline';
+import ball7 from './sounds/ball7.wav?inline';
+import rail1 from './sounds/rail1.wav?inline';
+import pocket1 from './sounds/pocket1.wav?inline';
+import pocket2 from './sounds/pocket2.wav?inline';
 
 const SAMPLE_URLS = {
-  cue: [cue1, cue2, cue3],
-  ball: [ball1, ball2, ball3, ball4, ball5],
-  cushion: [knock1, knock2, knock3],
+  cue: [cue1, cue2, cue3, cue4, cue5],
+  ball: [ball1, ball2, ball3, ball4, ball5, ball6, ball7],
+  cushion: [rail1],
+  pocket: [pocket1, pocket2],
 };
-const samples = { cue: [], ball: [], cushion: [] };
+const samples = { cue: [], ball: [], cushion: [], pocket: [] };
 let loading = false;
 function loadSamples() {
   if (loading || !ctx) return;
@@ -201,7 +210,10 @@ export function play(kind, speed = 1, pan = 0, delay = 0) {
       }
       break;
     case 'pocket': { // a solid ball hitting the leather at the back of the pocket: a slap and a thump, then the roll away
-      const k = Math.max(0.35, v);
+      // Only a firm pot cracks into the back of the pocket: the level rises steeply with the
+      // ball's speed at the pocket, so a ball rolled in is quiet and dull.
+      const k = Math.max(0.06, Math.pow(Math.min(1, speed / 3), 1.4));
+      if (playSample('pocket', k, pan, when, 1)) break;
       noise('bandpass', 1300 * vary(), 0.8, 0.012, 0.6 * k, pan, when);
       noise('highpass', 2800, 0.5, 0.004, 0.3 * k, pan, when);
       knock(130 * vary(), 60, 0.16, 0.75 * k, pan, when);
