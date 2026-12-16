@@ -1,5 +1,6 @@
-// Table sounds. Cue strikes, ball-on-ball clicks and cushion knocks come from Jason's own
-// recording of real hits (src/sounds, cut from one phone recording on Dec 16, 2026); the
+// Table sounds. Cue strikes and ball-on-ball clicks come from Jason's own recording of real
+// hits (src/sounds, cut from one phone recording on Dec 16, 2026), and the cushion sound
+// from his second recording that day, of a ball hitting the rail (rail1.wav). The
 // pocket, jaw rattle and cloth roll are still synthesised with Web Audio. Until the clips
 // have loaded, or if they cannot be decoded, the synthesised versions play instead.
 import cue1 from './sounds/cue1.wav?inline';
@@ -10,14 +11,12 @@ import ball2 from './sounds/ball2.wav?inline';
 import ball3 from './sounds/ball3.wav?inline';
 import ball4 from './sounds/ball4.wav?inline';
 import ball5 from './sounds/ball5.wav?inline';
-import knock1 from './sounds/knock1.wav?inline';
-import knock2 from './sounds/knock2.wav?inline';
-import knock3 from './sounds/knock3.wav?inline';
+import rail1 from './sounds/rail1.wav?inline';
 
 const SAMPLE_URLS = {
   cue: [cue1, cue2, cue3],
   ball: [ball1, ball2, ball3, ball4, ball5],
-  cushion: [knock1, knock2, knock3],
+  cushion: [rail1],
 };
 const samples = { cue: [], ball: [], cushion: [] };
 let loading = false;
