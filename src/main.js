@@ -1161,6 +1161,7 @@ function playback(r, ids) {
     const events = r.events.slice().sort((a, b) => a.t - b.t);
     let ev = 0;
     let firstContact = true;
+    let pulledBack = false; // the camera goes to the whole table once a ball has dropped
     // when each ball dropped: the first frame where it is off the table
     const offFrame = new Array(n).fill(Infinity);
     for (let j = 0; j < n; j++) {
@@ -1258,6 +1259,14 @@ function playback(r, ids) {
         else if (e.type === 'pocket') {
           sound.play('pocket', e.speed, pan);
           buzz(5);
+          // A ball other than the white went down: pull back to the whole table straight
+          // away, while the rest are still rolling, so you see where everything ends up.
+          if (e.i !== 0 && !pulledBack) {
+            pulledBack = true;
+            setTimeout(() => {
+              if ((!finished || G.phase === 'playing') && world.view !== 'top') world.goTo('top');
+            }, 350);
+          }
         }
       }
       if (t >= end) stop();
@@ -1286,12 +1295,10 @@ async function afterShot(res) {
     return;
   }
   const hold = S.cameraHold;
-  if (G.last && G.last.potted && world.view !== 'top') {
-    // A ball went down: pull back to the whole table from above so the layout for the next
-    // shot is easy to read, whatever the camera setting or where the view was moved to.
-    await wait(Math.min(hold, 1.5) * 1000);
-    if (token !== G.token) return;
-    world.goTo('top');
+  if (G.last && G.last.potted) {
+    // A ball went down: the view pulled back to the whole table as it dropped. Make sure it
+    // is there for the next shot, whatever the camera setting or where the view was moved to.
+    if (world.view !== 'top') world.goTo('top');
   } else if (hold < 50 && !userLooked && world.view !== 'stand' && world.view !== 'overview') {
     await wait(hold * 1000);
     if (token !== G.token) return;
