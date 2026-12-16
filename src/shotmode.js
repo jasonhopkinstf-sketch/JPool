@@ -67,7 +67,7 @@ export function assistPower(speed, target) {
 
 // The tutorial's steps, in order. Each moves on when the player does it.
 export const TUTORIAL = [
-  { id: 'down', text: 'Put a finger on the lower half of the screen. The dashed line that appears is the cue ball: the gap between your finger and the line is the gap between the tip and the ball.' },
+  { id: 'down', text: 'The dashed line sits on the white ball and stays there. Put a finger just below it: the gap between your finger and the line is the gap between the tip and the ball.' },
   { id: 'feather', text: 'Feather: slide down and back up a few times, stopping short of the line. You feel a tick at the back of each stroke and as the tip comes close to the ball.' },
   { id: 'pause', text: 'Draw back and hold still for a moment, until you feel a click. That is the pause at the back: you are set.' },
   { id: 'through', text: 'Now push up through the line in one smooth movement, speeding up as you go. A clean, sharp knock means a good stroke. Lift your finger any time to stop.' },
@@ -119,7 +119,11 @@ export function createShotMode(o) {
   let tut = -1; // tutorial step, -1 when off
 
   const H = () => el.clientHeight || window.innerHeight || 800;
-  const gain = () => SHOT.BACK / (SHOT.SWING * H()); // metres of cue per pixel of hand
+  // the line's place is measured from the top of the shot view; a finger is in page pixels
+  const elTop = () => (el.getBoundingClientRect ? el.getBoundingClientRect().top || 0 : 0);
+  // With the line fixed at the white, the room below it is the whole backswing.
+  const fixed = () => lineY != null && typeof o.lineAt === 'function';
+  const gain = () => SHOT.BACK / (fixed() ? Math.max(80, Math.min(SHOT.SWING * H(), H() - lineY - 28)) : SHOT.SWING * H()); // metres of cue per pixel of hand
   const pct = (v) => `${clamp(v / SHOT.MAX, 0, 1) * 100}%`;
 
   function drawLine() {
@@ -131,8 +135,21 @@ export function createShotMode(o) {
     line.style.top = `${lineY}px`;
   }
   function anchor(y, u0) {
+    if (fixed()) {
+      // the line stays at the white: the cue follows the finger's gap to it
+      touch = { ...touch, y0: lineY + elTop(), u0: 0 };
+      drawLine();
+      return;
+    }
     touch = { ...touch, y0: y, u0 };
-    lineY = y - u0 / gain();
+    lineY = y - elTop() - u0 / gain();
+    drawLine();
+  }
+  // The strike line sits on the white ball, where the shot view shows it.
+  function placeLine() {
+    const at = typeof o.lineAt === 'function' ? o.lineAt() : null;
+    if (at == null || !isFinite(at)) return;
+    lineY = clamp(at - elTop(), 60, H() - 110);
     drawLine();
   }
 
@@ -220,6 +237,7 @@ export function createShotMode(o) {
   function reset() {
     touch = null;
     lineY = null;
+    if (active) placeLine();
     samples = [];
     turns = [];
     dir = 0;
@@ -333,8 +351,15 @@ export function createShotMode(o) {
     const y = e.clientY;
     // The first touch puts the line just above the finger, the tip resting a little behind
     // the ball. After that the line stays put and the finger's gap to it sets the cue.
-    let u0 = lineY == null ? u : clamp((y - lineY) * gain(), 0.004, SHOT.BACK);
-    touch = { id: e.pointerId, y0: y, u0 };
+    const yl = y - elTop();
+    let u0 = lineY == null ? u : clamp((yl - lineY) * gain(), 0.004, SHOT.BACK);
+    if (fixed() && yl <= lineY) {
+      // a finger on or above the line starts with the tip resting just behind the ball
+      u0 = 0.004;
+    }
+    // A finger that starts on or above the line does nothing until it comes below it, so a
+    // stray touch high on the screen never plays a shot.
+    touch = { id: e.pointerId, y0: y, u0, armed: !(fixed() && yl <= lineY) };
     anchor(y, u0);
     if (Math.abs(u0 - u) > 1e-6) setU(u0);
     if (dir === 0) startU = u0;
@@ -353,6 +378,10 @@ export function createShotMode(o) {
     const prev = samples[samples.length - 1];
     let nu = clamp(touch.u0 + (e.clientY - touch.y0) * gain(), -0.05, SHOT.BACK);
     lastMoveT = t;
+    if (!touch.armed) {
+      if (nu > 0.012) touch.armed = true;
+      else nu = Math.max(nu, 0.004);
+    }
 
     // Through the ball: the tip reaches it going forward.
     if (prev && prev.u > 0 && nu <= 0) {
@@ -474,6 +503,7 @@ export function createShotMode(o) {
       active = true;
       reset();
       el.hidden = false;
+      placeLine();
       tut = tutorialDone() ? -1 : 0;
       showTut();
     },

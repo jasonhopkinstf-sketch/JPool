@@ -587,6 +587,18 @@ export function createWorld(stage) {
     pickBall,
     goTo,
     follow,
+    // Where a point on the table shows on screen (client pixels) once the camera has
+    // settled in a view: x, y on the cloth plane, h above it.
+    screenIn(name, x, y, h) {
+      const to = views[name]();
+      const cam = camera.clone();
+      cam.position.copy(to.position);
+      cam.lookAt(to.target);
+      cam.updateMatrixWorld(true);
+      const p = new THREE.Vector3(x, h, -y).project(cam);
+      const r = renderer.domElement.getBoundingClientRect();
+      return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+    },
     setAim(x, y, angle) {
       aimInfo = { x, y, angle };
     },
